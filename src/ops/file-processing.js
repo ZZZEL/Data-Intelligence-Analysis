@@ -1319,7 +1319,7 @@
   function deleteDocumentFolder(folderId) {
     return mutate("document-folder-deleted", null, function remove(state) {
       var folder = find(state.documentFolders, folderId);
-      if (!folder || folder.system) return null;
+      if (!folder) return null;
       var hasChildren = state.documentFolders.some(function child(candidate) { return candidate.parentId === folder.id; });
       var hasFiles = state.fileAssets.some(function file(asset) { return asset.folderId === folder.id; });
       if (hasChildren || hasFiles) return null;

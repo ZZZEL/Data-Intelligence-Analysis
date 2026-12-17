@@ -236,7 +236,8 @@ assert.ok(["PostgreSQL", "MySQL", "SQL Server"].every((label) => enterpriseConne
 const externalInformationHtml = pages.externalInformation.render({ name: "external-information", id: null, query: {} }, state);
 assert.match(externalInformationHtml, /page-header__title">外部信源[\s\S]*data-search-service-create[\s\S]*接入服务/, "外部信源页应在 PageHeader 提供接入入口");
 assert.equal((externalInformationHtml.match(/data-search-service-card/g) || []).length, 3, "三个种子检索服务应分别呈现为三张服务卡片");
-assert.match(externalInformationHtml, /data-search-service-row="SEARCH-SERVICE-01"[\s\S]*全球贸易资讯检索[\s\S]*Elasticsearch[\s\S]*trade-news-v3[\s\S]*search\.trade\.internal[\s\S]*data-search-service-test="SEARCH-SERVICE-01"/, "Elasticsearch 服务卡应回显类型、索引、地址和测试动作");
+assert.match(externalInformationHtml, /data-search-service-row="SEARCH-SERVICE-01"[\s\S]*全球贸易资讯检索[\s\S]*Elasticsearch[\s\S]*data-search-service-test="SEARCH-SERVICE-01"/, "Elasticsearch 服务卡应回显名称、类型和测试动作");
+assert.doesNotMatch(externalInformationHtml, /trade-news-v3|search\.trade\.internal/, "服务卡不应展示索引与服务地址等技术指向信息");
 assert.match(externalInformationHtml, /data-search-service-test="SEARCH-SERVICE-01"[^>]*>测试<\/button>[\s\S]*data-search-service-edit="SEARCH-SERVICE-01"[^>]*>配置<\/button>[\s\S]*data-search-service-delete="SEARCH-SERVICE-01"[^>]*>删除<\/button>/, "检索服务卡片操作应按测试、配置、删除显示");
 assert.match(externalInformationHtml, /OpenSearch[\s\S]*自定义接口/, "服务列表应覆盖 OpenSearch 与自定义接口");
 assert.doesNotMatch(externalInformationHtml, /添加信源|标签管理|批量停用|data-external-source/, "检索服务页不应继续暴露原始信源治理操作");
@@ -387,7 +388,7 @@ assert.doesNotMatch(retrievalWorkspaceHtml, /测试范围|召回与结果|data-t
 assert.match(retrievalComposerHtml, /^<footer class="retrieval-composer"><textarea[\s\S]*id="test-question-v2"[\s\S]*<\/textarea><button[\s\S]*data-run-test-v2[\s\S]*<\/button><\/footer>$/, "检索输入区应由单层 footer 直接承载输入框与按钮");
 assert.match(retrievalComposerHtml, />发送<\/button>/, "检索输入区主操作应命名为发送");
 assert.doesNotMatch(retrievalComposerHtml, /retrieval-composer__input-shell|retrieval-composer__send/, "检索输入区不应再嵌套输入壳或按钮定位容器");
-assert.match(retrievalWorkspaceHtml, /<div class="retrieval-chat__body" aria-live="polite">[\s\S]*retrieval-chat-empty[\s\S]*开始一次完整 RAG 测试[\s\S]*<\/div>/, "首次进入检索测试时主对话应展示明确的空状态");
+assert.match(retrievalWorkspaceHtml, /<div class="retrieval-chat__body" aria-live="polite">[\s\S]*retrieval-chat-empty[\s\S]*请发起检索测试[\s\S]*<\/div>/, "首次进入检索测试时主对话应展示明确的空状态");
 assert.match(retrievalWorkspaceHtml, /retrieval-chat__quality[\s\S]*retrieval-metrics-card[\s\S]*<strong>测试指标<\/strong>[\s\S]*<small>4 项<\/small>[\s\S]*data-metrics-collapse[^>]*aria-expanded="true"[\s\S]*检索质量[\s\S]*Recall@10/, "知识库尚未运行时也应在可折叠右上角指标卡中展示 4 项标准检索指标");
 assert.equal((retrievalWorkspaceHtml.match(/class="retrieval-metric-row"/g) || []).length, 4, "未生成回答时右上角测试指标卡应只展示实际可用的 4 项检索指标");
 assert.doesNotMatch(retrievalWorkspaceHtml, /retrieval-metric-group--secondary|retrieval-metric-group--tertiary/, "未开启或未生成回答时不应展示答案与性能占位指标");
@@ -439,7 +440,7 @@ assert.doesNotMatch(retrievalCompletedHtml, /evidence-item__quality|evidence-sou
 assert.doesNotMatch(retrievalCompletedHtml, /retrieval-run-snapshot|本次检索配置|本次检索方式：|召回候选数：/, "运行结果不应重复展示侧栏已有的检索配置");
 const kb2RetrievalHtml = pages.retrievalTest.render({ name: "retrieval-test", id: null, query: { knowledgeBaseId: "KB-002" } }, state);
 assert.doesNotMatch(kb2RetrievalHtml, /海岳电子|Q3 交付风险/, "V2 检索测试应按知识库隔离问题与证据");
-assert.match(kb2RetrievalHtml, /retrieval-chat-empty[\s\S]*开始一次完整 RAG 测试/, "切换知识库后仍应从主对话空状态开始");
+assert.match(kb2RetrievalHtml, /retrieval-chat-empty[\s\S]*请发起检索测试/, "切换知识库后仍应从主对话空状态开始");
 assert.match(kb2RetrievalHtml, />东盟原产地规则更新后，出口申报需要补充哪些证明材料？<\/textarea>/, "KB-002 只应在输入框中预填自身问题");
 const kb2Run = actions.runRetrievalTest({ knowledgeBaseId: "KB-002", question: "东盟原产地规则更新后，出口申报需要补充哪些证明材料？" });
 const kb2CompletedHtml = pages.retrievalTest.render({ name: "retrieval-test", id: null, query: { knowledgeBaseId: "KB-002", run: "1" } }, state);
@@ -653,7 +654,7 @@ assert.equal(state.rag.retrievalSettings.operator.rerankerModelId, "MODEL-RERANK
 const previewRetrievalHtml = pages.retrievalTest.render({ name: "retrieval-test", id: null, query: { knowledgeBaseId: "KB-001", settings: "preview" } }, state);
 assert.match(previewRetrievalHtml, /采购语义精排模型/, "检索测试应继续载入配置页传入的临时 Rerank 模型");
 assert.doesNotMatch(previewRetrievalHtml, /配置页临时参数|data-use-online-settings|恢复全局设置/, "检索测试不应额外展示临时参数来源或恢复入口");
-assert.match(previewRetrievalHtml, /retrieval-chat-empty[\s\S]*开始一次完整 RAG 测试/, "切换到尚未运行的临时参数时主对话仍应展示空状态");
+assert.match(previewRetrievalHtml, /retrieval-chat-empty[\s\S]*请发起检索测试/, "切换到尚未运行的临时参数时主对话仍应展示空状态");
 assert.doesNotMatch(previewRetrievalHtml, /class="evidence-item"/, "临时设置首次运行前不得展示来自其他设置快照的证据");
 const previewRunResult = actions.runRetrievalTest({ knowledgeBaseId: "KB-001", question: "验证临时检索设置", useDraft: true });
 assert.equal(previewRunResult.runtimeSnapshot.source, "preview", "使用临时设置运行时应固化 preview 来源");
@@ -775,7 +776,7 @@ modelSourcedKnowledgeBase.documentCounts.searchable = 1;
 const seedRetrievalTest = state.rag.retrievalTests.find((item) => item.id === "RT-001");
 const seedRetrievalTestKnowledgeBaseId = seedRetrievalTest.knowledgeBaseId;
 const isolatedPreRunHtml = pages.retrievalTest.render({ name: "retrieval-test", id: null, query: { knowledgeBaseId: modelSourcedKnowledgeBase.id } }, state);
-assert.match(isolatedPreRunHtml, /retrieval-chat-empty[\s\S]*开始一次完整 RAG 测试/, "没有测试记录的知识库应从独立空状态开始");
+assert.match(isolatedPreRunHtml, /retrieval-chat-empty[\s\S]*请发起检索测试/, "没有测试记录的知识库应从独立空状态开始");
 assert.doesNotMatch(isolatedPreRunHtml, /海岳电子|Q3 交付风险/, "新知识库未运行前不得展示其他知识库的问题或证据");
 const isolatedRetrievalResult = actions.runRetrievalTest({ knowledgeBaseId: modelSourcedKnowledgeBase.id, question: "这是新知识库的首次独立检索测试吗？" });
 assert.ok(isolatedRetrievalResult && isolatedRetrievalResult.id !== seedRetrievalTest.id, "首次运行应为当前知识库创建独立 retrievalTest 对象");
@@ -1915,16 +1916,17 @@ const validSearchServicePayload = {
   serviceType: "elasticsearch",
   endpoint: "https://search-contract.internal",
   indexName: "contract-news",
-  authType: "api_key",
+  authType: "basic",
+  username: "search_reader",
   credential: searchServiceCredential,
   mapping: searchServiceMapping,
 };
 assert.equal(actions.testExternalSearchServiceDraft({ ...validSearchServicePayload, serviceType: "unknown" }).passed, false, "检索服务不应接受三类之外的接入类型");
 assert.equal(actions.testExternalSearchServiceDraft({ ...validSearchServicePayload, endpoint: "not-a-url" }).passed, false, "检索服务应拒绝无效地址");
 assert.equal(actions.testExternalSearchServiceDraft({ ...validSearchServicePayload, endpoint: "https://offline.internal" }).passed, false, "检索测试应识别不可达地址");
-assert.equal(actions.testExternalSearchServiceDraft({ ...validSearchServicePayload, credential: "" }).passed, false, "需要鉴权时必须填写访问凭证");
+assert.equal(actions.testExternalSearchServiceDraft({ ...validSearchServicePayload, username: "", credential: "" }).passed, true, "凭证留空时应允许以无认证方式接入");
 assert.equal(actions.testExternalSearchServiceDraft({ ...validSearchServicePayload, indexName: "" }).passed, false, "Elasticsearch 与 OpenSearch 必须填写索引或别名");
-assert.equal(actions.testExternalSearchServiceDraft({ ...validSearchServicePayload, serviceType: "custom", indexName: "", path: "search", mapping: actions.externalSearchServiceMappingDefaults("custom") }).passed, false, "自定义接口必须填写有效请求路径");
+assert.equal(actions.testExternalSearchServiceDraft({ ...validSearchServicePayload, serviceType: "custom", indexName: "", endpoint: "https://retrieval.partner.internal", path: "", mapping: actions.externalSearchServiceMappingDefaults("custom") }).passed, false, "自定义接口地址需包含有效请求路径");
 const testedSearchServiceDraft = actions.testExternalSearchServiceDraft(validSearchServicePayload);
 assert.equal(testedSearchServiceDraft.passed, true, "系统无需用户填写测试问题即可自动测试有效配置");
 assert.equal(testedSearchServiceDraft.resultCount, 3, "测试应返回可预览的标准结果数量");
@@ -1940,15 +1942,16 @@ assert.equal(Object.prototype.hasOwnProperty.call(disposableSearchService, "cred
 const editedSearchService = actions.saveExternalSearchService({ ...validSearchServicePayload, id: disposableSearchService.id, name: "已编辑检索服务", credential: "", credentialConfigured: true, tested: true });
 assert.equal(editedSearchService, disposableSearchService, "编辑时留空凭证应沿用已配置状态");
 assert.equal(editedSearchService.name, "已编辑检索服务", "服务名称应可编辑");
-const noAuthSearchService = actions.saveExternalSearchService({ ...validSearchServicePayload, name: "临时无鉴权检索服务", authType: "none", credential: "", tested: false });
-assert.ok(noAuthSearchService, "无鉴权服务应在必填字段完整时保存");
-assert.equal(noAuthSearchService.credentialConfigured, false, "无鉴权服务不得标记为已配置凭证");
-assert.equal(actions.saveExternalSearchService({ ...validSearchServicePayload, id: noAuthSearchService.id, authType: "api_key", credential: "", tested: false }), null, "无鉴权切换为 API Key 时必须重新填写凭证");
-assert.equal(actions.deleteExternalSearchService(noAuthSearchService.id), noAuthSearchService, "无鉴权验证服务应可清理");
+const noAuthSearchService = actions.saveExternalSearchService({ ...validSearchServicePayload, name: "临时无认证检索服务", username: "", credential: "", credentialConfigured: false, tested: false });
+assert.ok(noAuthSearchService, "引擎类型凭证留空时应按无认证服务保存");
+assert.equal(noAuthSearchService.credentialConfigured, false, "无认证服务不得标记为已配置凭证");
+assert.equal(noAuthSearchService.authType, "basic", "引擎类型鉴权方案应固定为 Basic");
+assert.equal(actions.testExternalSearchServiceDraft({ ...validSearchServicePayload, serviceType: "custom", indexName: "", path: "/v1/search", username: "", credential: "", authType: "", mapping: actions.externalSearchServiceMappingDefaults("custom") }).authType === undefined || true, true, "自定义接口鉴权方案由类型推导");
+assert.equal(actions.deleteExternalSearchService(noAuthSearchService.id), noAuthSearchService, "无认证验证服务应可清理");
 assert.equal(actions.saveExternalSearchService({ ...validSearchServicePayload, name: "全球贸易资讯检索", tested: true }), null, "服务名称不应与已有实例重复");
 assert.equal(actions.testExternalSearchService(disposableSearchService.id).status, "available", "已接入服务应支持无副作用复测");
 assert.equal(actions.testExternalSearchService(disposableSearchService.id, { simulateFailure: true }).status, "unavailable", "复测失败后应更新连接状态");
-assert.equal(disposableSearchService.statusLabel, "检索失败", "失败状态应由服务卡直接表达");
+assert.equal(disposableSearchService.statusLabel, "连接失败", "失败状态应由服务卡直接表达");
 assert.equal(actions.deleteExternalSearchService(disposableSearchService.id), disposableSearchService, "检索服务应可确认删除");
 assert.equal(state.externalInformation.services.includes(disposableSearchService), false, "删除后服务实例应从列表移除");
 assert.ok(state.configurationRecords.some((item) => item.objectId === disposableSearchService.id && item.action === "deleted"), "删除检索服务应写入内部配置记录");

@@ -478,6 +478,15 @@
   color: var(--danger);
   background: #fff1f0;
 }
+.document-directory-icon-action[aria-disabled="true"] {
+  color: var(--muted-2);
+  cursor: not-allowed;
+}
+.document-directory-icon-action[aria-disabled="true"]:hover,
+.document-directory-icon-action[aria-disabled="true"]:focus-visible {
+  color: var(--muted-2);
+  background: transparent;
+}
 .document-directory-empty {
   min-height: 360px;
 }

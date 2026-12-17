@@ -922,3 +922,109 @@
 @keyframes toast-in {
   from { transform: translateY(-8px); opacity: 0; }
 }
+
+/* 表单标签信息浮层（接口契约等，视觉对齐 chunk-metadata-popover） */
+.contract-info {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-left: -4px; /* 紧贴标题文字 */
+}
+.contract-info__icon {
+  display: inline-flex;
+  width: 15px;
+  height: 15px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  color: var(--muted);
+  cursor: help;
+}
+.contract-info__icon:hover,
+.contract-info__icon:focus-visible {
+  color: var(--text-2);
+  outline: 1px dashed var(--border-strong);
+  outline-offset: 1px;
+}
+.contract-info__popover {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  display: none;
+  width: min(400px, calc(100vw - 48px));
+  max-height: calc(100vh - 72px);
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid #bfd2f4;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 14px 36px rgba(21, 43, 78, 0.18), 0 3px 10px rgba(21, 43, 78, 0.08);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.7;
+  text-align: left;
+  font-weight: 400;
+  user-select: text;
+}
+.contract-info__popover.is-open {
+  display: block;
+}
+.contract-info__title {
+  display: block;
+  margin: -2px 0 10px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 680;
+}
+.contract-info__section {
+  display: block;
+  margin: 10px 0 5px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.contract-info__section:first-of-type {
+  margin-top: 0;
+}
+.contract-info__code {
+  display: block;
+  padding: 8px 10px;
+  background: #f4f7fe;
+  border: 1px solid #e2e9fb;
+  border-radius: 6px;
+  font-family: var(--font-mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+  font-size: 10.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--text-2);
+}
+.contract-info__note {
+  display: block;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft, #edf1f7);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* 表单字段标签行：label 与辅助图标同行 */
+.form-field__label-row {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin-bottom: 6px; /* 与弹窗内其他 label 一致 */
+}
+.search-service-dialog .form-field__label-row .form-label,
+.database-editor-dialog .form-field__label-row .form-label,
+.form-field__label-row .form-label {
+  margin-bottom: 0; /* 高优先级覆盖，消除双 margin */
+}
+
+.model-draft-result__sample {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+}

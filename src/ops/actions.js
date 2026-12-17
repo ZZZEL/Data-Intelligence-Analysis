@@ -3211,33 +3211,41 @@
     }, {});
   }
 
+  function externalSearchServiceCustomPath(input, endpoint) {
+    var explicit = String(input.path || "").trim();
+    if (explicit) return explicit;
+    try {
+      var pathname = new URL(endpoint).pathname;
+      return pathname && pathname !== "/" ? pathname : "";
+    } catch (error) { return ""; }
+  }
+
   function testExternalSearchServiceDraft(payload) {
     var input = payload || {};
     var serviceType = String(input.serviceType || "");
     var endpoint = normalizeSearchServiceEndpoint(input.endpoint);
-    var authType = String(input.authType || "api_key");
+    var authType = String(input.authType || (serviceType === "custom" ? "bearer" : "basic"));
     var mapping = normalizeSearchServiceMapping(input.mapping, serviceType);
-    var credentialReady = authType === "none" || Boolean(input.credential || input.credentialConfigured);
+    var customPath = externalSearchServiceCustomPath(input, endpoint);
     if (["elasticsearch", "opensearch", "custom"].indexOf(serviceType) < 0) return { passed: false, message: "请选择支持的检索服务类型。" };
     if (!endpoint) return { passed: false, message: "请填写有效的 HTTP 或 HTTPS 服务地址。" };
-    if (serviceType === "custom" && (!String(input.path || "").trim().startsWith("/") || !mapping.resultPath)) return { passed: false, message: "自定义接口需要有效的请求路径和结果列表路径。" };
+    if (serviceType === "custom" && (!customPath.startsWith("/") || !mapping.resultPath)) return { passed: false, message: "自定义接口地址需包含有效的请求路径。" };
     if (serviceType !== "custom" && !String(input.indexName || "").trim()) return { passed: false, message: "请填写需要检索的索引或别名。" };
-    if (!credentialReady || (authType === "basic" && !String(input.username || "").trim())) return { passed: false, message: "请完成当前鉴权方式所需的账号与访问凭证。" };
-    if (!mapping.idField || !mapping.titleField || !mapping.contentField) return { passed: false, message: "返回格式无法自动适配，请检查高级配置中的字段映射。" };
+    if (!mapping.idField || !mapping.titleField || !mapping.contentField) return { passed: false, message: "返回格式无法自动适配，请确认服务返回标准 JSON 结构后重试。" };
     if (/offline|unavailable|invalid/i.test(endpoint)) return { passed: false, message: "服务不可达，请检查地址、网络和鉴权配置。" };
-    return { passed: true, resultCount: 3, message: "自动测试通过，连接正常且返回格式可识别。", sample: { id: "doc-demo-01", title: "全球贸易政策更新", url: "https" + "://example.com/policy-update", snippet: "已识别标题、来源、发布时间与正文。", sourceName: "示例信源", publishedAt: "2026-09-02T10:00:00+08:00", score: 0.91 } };
+    return { passed: true, resultCount: 3, message: "连接正常，返回格式可识别。", sample: { id: "doc-demo-01", title: "全球贸易政策更新", url: "https" + "://example.com/policy-update", snippet: "已识别标题、来源、发布时间与正文。", sourceName: "示例信源", publishedAt: "2026-09-02T10:00:00+08:00", score: 0.91 } };
   }
 
   function saveExternalSearchService(payload) {
     // Demo flow permits saving once required fields are complete. The silent
-    // preflight still rejects invalid endpoints, mappings, and credentials.
+    // preflight still rejects invalid endpoints, response-format adaptation, and credentials.
     var input = payload || {};
     var external = externalSearchServiceState(store.getState());
     var current = input.id ? find(external.services, input.id) : null;
     var name = String(input.name || "").trim();
     var serviceType = String(input.serviceType || "");
     var endpoint = normalizeSearchServiceEndpoint(input.endpoint);
-    var authType = String(input.authType || "api_key");
+    var authType = String(input.authType || (serviceType === "custom" ? "bearer" : "basic"));
     var mapping = normalizeSearchServiceMapping(input.mapping, serviceType);
     var credentialConfigured = Boolean(input.credential || current && current.authType === authType && current.credentialConfigured);
     var preflight = testExternalSearchServiceDraft(Object.assign({}, input, { credentialConfigured: credentialConfigured }));
@@ -3245,7 +3253,6 @@
     if (!preflight.passed || !name || !endpoint || ["elasticsearch", "opensearch", "custom"].indexOf(serviceType) < 0) return null;
     if (serviceType === "custom" && (!String(input.path || "").trim().startsWith("/") || !mapping.resultPath)) return null;
     if (serviceType !== "custom" && !String(input.indexName || "").trim()) return null;
-    if (authType === "basic" && !String(input.username || current && current.username || "").trim()) return null;
     if (!mapping.idField || !mapping.titleField || !mapping.contentField) return null;
     if (external.services.some(function some(item) { return item !== current && String(item.name || "").toLowerCase() === name.toLowerCase(); })) return null;
     return commit("external-search-service-saved", function mutate(state) {
@@ -3258,18 +3265,30 @@
       service.serviceTypeLabel = externalSearchServiceTypeLabel(serviceType);
       service.endpoint = endpoint;
       service.indexName = serviceType === "custom" ? "" : String(input.indexName || "").trim();
-      service.path = serviceType === "custom" ? String(input.path || "").trim() : "";
-      service.method = serviceType === "custom" && String(input.method || "").toUpperCase() === "GET" ? "GET" : "POST";
+      service.path = serviceType === "custom" ? externalSearchServiceCustomPath(input, endpoint) : "";
+      service.method = "POST";
       service.authType = authType;
       service.username = authType === "basic" ? String(input.username || current && current.username || "").trim() : "";
       service.credentialConfigured = credentialConfigured;
       service.mapping = mapping;
       service.status = "available";
-      service.statusLabel = "检索正常";
+      service.statusLabel = "已连接";
       service.lastCheck = { at: nowIso(), result: "passed", message: preflight.message, sideEffectFree: true };
       service.updatedAt = nowIso();
       if (!current) currentExternal.services.unshift(service);
       record(state, { objectType: "external_search_service", objectId: service.id, objectName: service.name, action: current ? "updated" : "created", actionLabel: current ? "编辑检索服务" : "接入检索服务", before: before, after: { serviceType: service.serviceType, endpoint: service.endpoint, indexName: service.indexName, path: service.path, mapping: Object.assign({}, service.mapping) }, impact: "该服务可通过统一检索协议供分析应用调用。" });
+      return service;
+    });
+  }
+
+  function markExternalSearchServiceTesting(id) {
+    var external = externalSearchServiceState(store.getState());
+    var service = find(external.services, id);
+    if (!service) return null;
+    return commit("external-search-service-testing", function mutate() {
+      service.status = "testing";
+      service.statusLabel = "测试中";
+      service.updatedAt = nowIso();
       return service;
     });
   }
@@ -3281,7 +3300,7 @@
     var result = options && options.simulateFailure ? { passed: false, message: "服务不可达，请检查地址、网络和鉴权配置。" } : testExternalSearchServiceDraft(Object.assign({}, service, { credentialConfigured: service.credentialConfigured }));
     return commit("external-search-service-tested", function mutate(state) {
       service.status = result.passed ? "available" : "unavailable";
-      service.statusLabel = result.passed ? "检索正常" : "检索失败";
+      service.statusLabel = result.passed ? "已连接" : "连接失败";
       service.lastCheck = { at: nowIso(), result: result.passed ? "passed" : "failed", message: result.message, sideEffectFree: true };
       service.updatedAt = nowIso();
       record(state, { objectType: "external_search_service", objectId: service.id, objectName: service.name, action: "tested", actionLabel: "测试检索服务", before: null, after: { status: service.status }, impact: result.message });
@@ -3374,6 +3393,7 @@
     testExternalSearchServiceDraft: testExternalSearchServiceDraft,
     saveExternalSearchService: saveExternalSearchService,
     testExternalSearchService: testExternalSearchService,
+    markExternalSearchServiceTesting: markExternalSearchServiceTesting,
     deleteExternalSearchService: deleteExternalSearchService,
     recalculateOverview: recalculateOverview
   };

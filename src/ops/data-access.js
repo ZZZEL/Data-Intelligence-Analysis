@@ -18,6 +18,7 @@
 
   function connectionTone(connection) {
     if (connection.status === "available") return "success";
+    if (connection.status === "testing") return "info";
     if (connection.status === "unavailable") return "danger";
     if (connection.status === "degraded") return "info";
     return "neutral";
@@ -266,7 +267,7 @@
       error.textContent = "";
     }
 
-    function setDraftResult(state, message) {
+    function setDraftResult(state, message, sampleHtml) {
       if (state !== "success" && state !== "failed") {
         resultTarget.hidden = true;
         resultTarget.className = "model-draft-result";
@@ -276,6 +277,7 @@
       resultTarget.hidden = !message;
       resultTarget.className = "model-draft-result" + (state === "success" ? " model-draft-result--success" : " model-draft-result--failed");
       resultTarget.textContent = message || "";
+      if (sampleHtml) resultTarget.insertAdjacentHTML("beforeend", sampleHtml);
     }
 
     function selectedDatabaseNames() {
@@ -522,12 +524,9 @@
     var body = rows.map(function map(item) {
       var meta = searchServiceMeta(item.serviceType);
       var titleId = "search-service-title-" + item.id;
-      var resourceLabel = item.serviceType === "custom" ? "接口路径" : "检索索引";
-      var resourceValue = item.serviceType === "custom" ? (item.method || "POST") + " " + (item.path || "/") : item.indexName;
       return '<article class="enterprise-database-card search-service-card' + (item.status === "unavailable" ? " enterprise-database-card--unavailable" : "") + '" role="listitem" data-search-service-card data-search-service-row="' + esc(item.id) + '" aria-labelledby="' + esc(titleId) + '">' +
         '<header class="enterprise-database-card__header"><span class="enterprise-database-card__icon search-service-card__icon">' + dom.icon(meta.icon, 18) + '</span><div class="enterprise-database-card__identity"><button id="' + esc(titleId) + '" type="button" class="enterprise-database-card__title" data-search-service-edit="' + esc(item.id) + '">' + esc(item.name) + '</button><span>' + esc(meta.label) + '</span></div><div class="enterprise-database-card__status">' + dom.status(item.statusLabel, connectionTone(item)) + '</div></header>' +
         '<p class="enterprise-database-card__description">' + esc(item.description || "暂无服务描述") + "</p>" +
-        '<dl class="enterprise-database-card__meta"><div><dt>' + resourceLabel + '</dt><dd class="enterprise-database-card__mono">' + esc(resourceValue || "—") + '</dd></div><div><dt>服务地址</dt><dd class="enterprise-database-card__mono">' + esc(item.endpoint || "—") + '</dd></div></dl>' +
         '<footer class="enterprise-database-card__footer"><span class="enterprise-database-card__checked">最近测试 ' + esc(formatDate(item.lastCheck && item.lastCheck.at)) + '</span><div class="enterprise-database-card__actions"><button type="button" class="table-action" data-search-service-test="' + esc(item.id) + '">测试</button><button type="button" class="table-action" data-search-service-edit="' + esc(item.id) + '">配置</button><button type="button" class="table-action table-action--danger" data-search-service-delete="' + esc(item.id) + '">删除</button></div></footer></article>';
     }).join("");
     if (!body) body = '<div class="enterprise-database-empty search-service-empty">' + dom.empty("暂无检索服务", "接入后可在这里测试和维护服务连接。", "search") + "</div>";
@@ -540,19 +539,16 @@
     var type = item.serviceType || "elasticsearch";
     var meta = searchServiceMeta(type);
     var tested = Boolean(service && service.status === "available");
-    var credentialPlaceholder = item.credentialConfigured ? "已保存，留空表示不修改" : "请输入访问凭证";
+    var credentialPlaceholder = item.credentialConfigured ? "已保存，留空表示不修改" : (type === "custom" ? "请输入访问凭证" : "请输入密码");
     return '<div class="database-connection-editor search-service-editor" data-search-service-editor data-search-service-tested="' + (tested ? "true" : "false") + '">' +
-      '<div class="form-grid data-access-form database-editor-fields search-service-identity-fields"><div class="form-field">' + dom.requiredLabel("服务名称", { forId: "search-service-name" }) + '<input id="search-service-name" class="field" maxlength="48" value="' + esc(item.name || "") + '" placeholder="例如：全球贸易资讯检索" required aria-required="true" data-search-service-field="name"></div>' +
-      '<div class="form-field"><label class="form-label" for="search-service-description">服务描述 <span class="form-optional">（选填）</span></label><input id="search-service-description" class="field" maxlength="160" value="' + esc(item.description || "") + '" placeholder="说明服务覆盖范围及用途" data-search-service-field="description"></div></div>' +
-      '<section class="database-editor-section"><div class="database-editor-section__heading"><h3>连接信息</h3></div>' +
+      '<section class="database-editor-section database-editor-section--basic"><div class="database-editor-section__heading"><h3>基础信息</h3></div><div class="database-editor-section__content"><div class="form-grid data-access-form database-editor-fields"><div class="form-field">' + dom.requiredLabel("服务名称", { forId: "search-service-name" }) + '<input id="search-service-name" class="field" maxlength="48" value="' + esc(item.name || "") + '" placeholder="例如：全球贸易资讯检索" required aria-required="true" data-search-service-field="name"></div>' +
+      '<div class="form-field"><label class="form-label" for="search-service-description">服务描述</label><input id="search-service-description" class="field" maxlength="160" value="' + esc(item.description || "") + '" placeholder="说明服务覆盖范围及用途" data-search-service-field="description"></div></div></div></section>' +
+      '<section class="database-editor-section database-editor-section--connection"><div class="database-editor-section__heading"><h3>连接信息</h3></div><div class="database-editor-section__content">' +
       '<fieldset class="model-type-fieldset" aria-required="true">' + dom.requiredLabel("接入类型", { tag: "legend" }) + '<div class="model-type-cards search-service-type-cards">' + searchServiceTypeCards(type) + "</div></fieldset>" +
-      '<div class="form-grid data-access-form database-editor-fields"><div class="form-field form-field--full">' + dom.requiredLabel("服务地址", { forId: "search-service-endpoint" }) + '<input id="search-service-endpoint" class="field" value="' + esc(item.endpoint || "") + '" placeholder="' + esc(meta.endpointPlaceholder) + '" required aria-required="true" data-search-service-field="endpoint"></div>' +
-      '<div class="form-field" data-search-service-engine-field>' + dom.requiredLabel("索引或别名", { forId: "search-service-index" }) + '<input id="search-service-index" class="field" value="' + esc(item.indexName || "") + '" placeholder="' + esc(meta.indexPlaceholder || "") + '" data-search-service-field="indexName"></div>' +
-      '<div class="form-field" data-search-service-custom-field>' + dom.requiredLabel("请求路径", { forId: "search-service-path" }) + '<input id="search-service-path" class="field" value="' + esc(item.path || "/v1/search") + '" placeholder="' + esc(meta.pathPlaceholder || "/v1/search") + '" data-search-service-field="path"></div>' +
-      '<div class="form-field" data-search-service-custom-field><label class="form-label" for="search-service-method">请求方式</label><select id="search-service-method" class="select-field" data-search-service-field="method"><option value="POST"' + (item.method !== "GET" ? " selected" : "") + '>POST</option><option value="GET"' + (item.method === "GET" ? " selected" : "") + ">GET</option></select></div>" +
-      '<div class="form-field"><label class="form-label" for="search-service-auth">鉴权方式</label><select id="search-service-auth" class="select-field" data-search-service-field="authType"><option value="api_key"' + (item.authType === "api_key" || !item.authType ? " selected" : "") + '>API Key</option><option value="bearer"' + (item.authType === "bearer" ? " selected" : "") + '>Bearer Token</option><option value="basic"' + (item.authType === "basic" ? " selected" : "") + '>Basic Auth</option><option value="none"' + (item.authType === "none" ? " selected" : "") + ">无需鉴权</option></select></div>" +
-      '<div class="form-field" data-search-service-username-field>' + dom.requiredLabel("用户名", { forId: "search-service-username" }) + '<input id="search-service-username" class="field" value="' + esc(item.username || "") + '" placeholder="例如：search_reader" autocomplete="username" data-search-service-field="username"></div>' +
-      '<div class="form-field form-field--full" data-search-service-credential-field>' + dom.requiredLabel("访问凭证", { forId: "search-service-credential" }) + '<input id="search-service-credential" class="field" type="password" value="" placeholder="' + esc(credentialPlaceholder) + '" autocomplete="new-password" data-search-service-field="credential"></div></div></section>' +
+      '<div class="form-grid data-access-form database-editor-fields"><div class="form-field form-field--full">' + '<div class="form-field__label-row">' + '<label class="form-label form-label--required" for="search-service-endpoint"><span data-search-service-endpoint-label>' + (type === "custom" ? "接口地址" : "服务地址") + '</span>' + '<span class="form-required-mark" aria-hidden="true">*</span><span class="sr-only">（必填）</span></label>' + '<span class="contract-info" data-search-service-contract-info' + (type === "custom" ? "" : " hidden") + '><span class="contract-info__icon" tabindex="0" role="button" aria-label="查看接口契约">' + dom.icon("info", 13) + '</span><span class="contract-info__popover" role="tooltip"><strong class="contract-info__title">接口契约</strong><span class="contract-info__section">请求示例</span><code class="contract-info__code">POST {接口地址}\nContent-Type: application/json\nAuthorization: Bearer {访问凭证}\n\n{\n  "query": "检索词",\n  "topK": 5\n}</code><span class="contract-info__section">响应示例</span><code class="contract-info__code">{\n  "data": {\n    "items": [\n      {\n        "id": "唯一标识",\n        "title": "标题",\n        "content": "正文",\n        "url": "原文链接",\n        "snippet": "摘要",\n        "sourceName": "来源",\n        "publishedAt": "发布时间",\n        "score": "相关性得分"\n      }\n    ]\n  }\n}</code><span class="contract-info__note">items 中的 id、title、content 为必需字段，其余推荐提供；非 200 响应视为失败。</span></span></span>' + '</div>' + '<input id="search-service-endpoint" class="field" value="' + esc(item.endpoint || "") + '" placeholder="' + esc(meta.endpointPlaceholder) + '" required aria-required="true" data-search-service-field="endpoint"></div>' +
+      '<div class="form-field form-field--full" data-search-service-engine-field>' + dom.requiredLabel("索引名称", { forId: "search-service-index" }) + '<input id="search-service-index" class="field" value="' + esc(item.indexName || "") + '" placeholder="' + esc(meta.indexPlaceholder || "") + '" data-search-service-field="indexName"></div>' +
+      '<div class="form-field" data-search-service-username-field><label class="form-label" for="search-service-username">用户名</label><input id="search-service-username" class="field" value="' + esc(item.username || "") + '" placeholder="例如：search_reader" autocomplete="username" data-search-service-field="username"></div>' +
+      '<div class="form-field' + (type === "custom" ? " form-field--full" : "") + '" data-search-service-credential-field><label class="form-label" for="search-service-credential"><span data-search-service-credential-label>' + (type === "custom" ? "访问凭证" : "密码") + '</span></label><input id="search-service-credential" class="field" type="password" value="" placeholder="' + esc(credentialPlaceholder) + '" autocomplete="new-password" data-search-service-field="credential"></div></div></section>' +
       '<div class="form-error" role="alert" tabindex="-1" data-search-service-form-error hidden></div></div>';
   }
 
@@ -561,10 +557,15 @@
       var field = dialog.querySelector('[data-search-service-field="' + key + '"]');
       return field ? field.value : "";
     };
-    var mapping = {};
-    dialog.querySelectorAll("[data-search-service-mapping]").forEach(function each(field) { mapping[field.dataset.searchServiceMapping] = field.value; });
     var selectedType = dialog.querySelector('[name="search-service-type"]:checked');
-    return { id: service && service.id, name: value("name"), description: value("description"), serviceType: selectedType ? selectedType.value : "", endpoint: value("endpoint"), indexName: value("indexName"), path: value("path"), method: value("method"), authType: value("authType"), username: value("username"), credential: value("credential"), credentialConfigured: Boolean(service && service.authType === value("authType") && service.credentialConfigured), mapping: mapping, tested: dialog.querySelector("[data-search-service-editor]").dataset.searchServiceTested === "true" };
+    var serviceType = selectedType ? selectedType.value : "";
+    var authType = serviceType === "custom" ? "bearer" : "basic";
+    var endpoint = value("endpoint");
+    var path = "";
+    if (serviceType === "custom") {
+      try { path = new URL(endpoint).pathname || "/"; } catch (error) { path = service && service.path || ""; }
+    }
+    return { id: service && service.id, name: value("name"), description: value("description"), serviceType: serviceType, endpoint: endpoint, indexName: value("indexName"), path: path, method: "POST", authType: authType, username: value("username"), credential: value("credential"), credentialConfigured: Boolean(service && service.authType === authType && service.credentialConfigured), tested: dialog.querySelector("[data-search-service-editor]").dataset.searchServiceTested === "true" };
   }
 
   function bindSearchServiceDraftControls(service) {
@@ -572,7 +573,6 @@
     var editor = overlayRoot.querySelector("[data-search-service-editor]");
     var typeInputs = Array.from(overlayRoot.querySelectorAll('[name="search-service-type"]'));
     var endpointInput = overlayRoot.querySelector('[data-search-service-field="endpoint"]');
-    var authSelect = overlayRoot.querySelector('[data-search-service-field="authType"]');
     var resultTarget = overlayRoot.querySelector("[data-search-service-draft-result]");
     var testButton = overlayRoot.querySelector("[data-search-service-draft-test]");
     var confirmButton = overlayRoot.querySelector("[data-overlay-confirm]");
@@ -582,30 +582,28 @@
       return overlayRoot.querySelector('[data-search-service-field="' + name + '"]');
     }
 
-    function mapping(name) {
-      var input = overlayRoot.querySelector('[data-search-service-mapping="' + name + '"]');
-      var defaults = actions.externalSearchServiceMappingDefaults(selectedType());
-      return input ? input.value.trim() : defaults[name] || "";
-    }
-
     function selectedType() {
       var selected = overlayRoot.querySelector('[name="search-service-type"]:checked');
       return selected ? selected.value : "elasticsearch";
     }
 
-    function setDraftResult(state, message) {
+    function setDraftResult(state, message, sampleHtml) {
+      if (state !== "success" && state !== "failed") {
+        resultTarget.hidden = true;
+        resultTarget.className = "model-draft-result";
+        resultTarget.textContent = "";
+        return;
+      }
       resultTarget.hidden = !message;
-      resultTarget.className = "model-draft-result" + (state === "success" ? " model-draft-result--success" : state === "failed" ? " model-draft-result--failed" : "");
+      resultTarget.className = "model-draft-result" + (state === "success" ? " model-draft-result--success" : " model-draft-result--failed");
       resultTarget.textContent = message || "";
+      if (sampleHtml) resultTarget.insertAdjacentHTML("beforeend", sampleHtml);
     }
 
     function requiredComplete() {
       var type = selectedType();
-      var auth = authSelect.value;
-      var targetReady = type === "custom" ? Boolean(field("path").value.trim() && mapping("resultPath")) : Boolean(field("indexName").value.trim());
-      var credentialReady = auth === "none" || Boolean(field("credential").value || service && service.authType === auth && service.credentialConfigured);
-      var usernameReady = auth !== "basic" || Boolean(field("username").value.trim() || service && service.authType === auth && service.username);
-      return Boolean(field("name").value.trim() && field("endpoint").value.trim() && targetReady && credentialReady && usernameReady);
+      var targetReady = type === "custom" ? Boolean(field("endpoint").value.trim()) : Boolean(field("indexName").value.trim());
+      return Boolean(field("name").value.trim() && field("endpoint").value.trim() && targetReady);
     }
 
     function syncConfirmState() {
@@ -614,12 +612,22 @@
 
     function updatePresentation() {
       var type = selectedType();
-      endpointInput.placeholder = searchServiceMeta(type).endpointPlaceholder;
+      var custom = type === "custom";
+      var credentialInput = field("credential");
+      endpointInput.placeholder = custom ? "例如：https://retrieval.partner.internal/v1/search" : searchServiceMeta(type).endpointPlaceholder;
+      var endpointLabel = overlayRoot.querySelector("[data-search-service-endpoint-label]");
+      if (endpointLabel) endpointLabel.textContent = custom ? "接口地址" : "服务地址";
+      var contractInfo = overlayRoot.querySelector("[data-search-service-contract-info]");
+      if (contractInfo) contractInfo.hidden = !custom;
       overlayRoot.querySelectorAll("[data-search-service-type-card]").forEach(function each(card) { card.classList.toggle("is-selected", card.querySelector("input").checked); });
-      overlayRoot.querySelectorAll("[data-search-service-engine-field]").forEach(function each(fieldItem) { fieldItem.hidden = type === "custom"; });
-      overlayRoot.querySelectorAll("[data-search-service-custom-field]").forEach(function each(fieldItem) { fieldItem.hidden = type !== "custom"; });
-      overlayRoot.querySelector("[data-search-service-username-field]").hidden = authSelect.value !== "basic";
-      overlayRoot.querySelector("[data-search-service-credential-field]").hidden = authSelect.value === "none";
+      overlayRoot.querySelectorAll("[data-search-service-engine-field]").forEach(function each(fieldItem) { fieldItem.hidden = custom; });
+      overlayRoot.querySelectorAll("[data-search-service-custom-field]").forEach(function each(fieldItem) { fieldItem.hidden = !custom; });
+      overlayRoot.querySelector("[data-search-service-username-field]").hidden = custom;
+      var credentialField = overlayRoot.querySelector("[data-search-service-credential-field]");
+      if (credentialField) credentialField.classList.toggle("form-field--full", custom);
+      var credentialLabel = overlayRoot.querySelector("[data-search-service-credential-label]");
+      if (credentialLabel) credentialLabel.textContent = custom ? "访问凭证" : "密码";
+      if (credentialInput) credentialInput.placeholder = service && service.credentialConfigured && service.authType === (custom ? "bearer" : "basic") ? "已保存，留空表示不修改" : (custom ? "请输入访问凭证" : "请输入密码");
     }
 
     function hideError() {
@@ -627,13 +635,13 @@
       syncConfirmState();
     }
 
-    function invalidateTest(message) {
+    function invalidateTest(message, state) {
       editor.dataset.searchServiceTested = "false";
-      setDraftResult("idle", message || "连接参数已变更，可重新测试。");
+      setDraftResult(state || "idle", message || "连接参数已变更，请重新测试连通性。");
       hideError();
     }
 
-    overlayRoot.querySelectorAll("[data-search-service-field], [data-search-service-mapping]").forEach(function each(input) {
+    overlayRoot.querySelectorAll("[data-search-service-field]").forEach(function each(input) {
       var name = input.dataset.searchServiceField;
       input.addEventListener("input", function handleInput() {
         if (name === "name") hideError();
@@ -648,23 +656,64 @@
 
     typeInputs.forEach(function each(input) {
       input.addEventListener("change", function changeType() {
-        var defaults = actions.externalSearchServiceMappingDefaults(selectedType());
-        overlayRoot.querySelectorAll("[data-search-service-mapping]").forEach(function each(mappingInput) { mappingInput.value = defaults[mappingInput.dataset.searchServiceMapping] || ""; });
         updatePresentation();
-        invalidateTest("接入类型已变更，请检查字段映射；可重新测试。");
+        invalidateTest("接入类型已变更，请重新测试连通性。");
       });
     });
+    var contractInfo = overlayRoot.querySelector("[data-search-service-contract-info]");
+    var contractIcon = contractInfo && contractInfo.querySelector(".contract-info__icon");
+    var contractPopover = contractInfo && contractInfo.querySelector(".contract-info__popover");
+    function positionContractPopover() {
+      if (!contractPopover || !contractIcon || contractInfo.hidden || !contractPopover.classList.contains("is-open")) return;
+      var iconRect = contractIcon.getBoundingClientRect();
+      var width = contractPopover.offsetWidth || 400;
+      var height = contractPopover.offsetHeight || 320;
+      var left = Math.max(12, Math.min(iconRect.left, window.innerWidth - width - 12));
+      var below = iconRect.bottom + 8;
+      var top = Math.max(12, Math.min(below, window.innerHeight - height - 12));
+      contractPopover.style.left = left + "px";
+      contractPopover.style.top = top + "px";
+    }
+    function openContractPopover() {
+      if (!contractInfo || !contractPopover) return;
+      if (contractPopover.parentElement !== document.body) document.body.appendChild(contractPopover);
+      contractPopover.classList.add("is-open");
+      positionContractPopover();
+    }
+    function closeContractPopover() {
+      if (contractPopover) contractPopover.classList.remove("is-open");
+    }
+    if (contractIcon) {
+      contractIcon.addEventListener("click", function toggleContract(event) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (contractPopover.classList.contains("is-open")) closeContractPopover();
+        else openContractPopover();
+      });
+      if (contractPopover) contractPopover.addEventListener("click", function stop(event) { event.stopPropagation(); });
+      document.addEventListener("click", function closeOutside(event) {
+        if (contractPopover.classList.contains("is-open") && !contractPopover.contains(event.target) && !contractIcon.contains(event.target)) closeContractPopover();
+      });
+      window.addEventListener("scroll", closeContractPopover, true);
+      window.addEventListener("resize", closeContractPopover);
+    }
 
+
+
+    function renderTestResult(result) {
+      setDraftResult(result.passed ? "success" : "failed", result.message);
+    }
     testButton.addEventListener("click", function testDraft() {
+      hideError();
       var payload = readSearchServiceEditor(overlayRoot, service);
-      var lockedControls = Array.from(overlayRoot.querySelectorAll('[data-search-service-field], [data-search-service-mapping], [name="search-service-type"], [data-overlay-confirm]')).map(function map(control) {
+      var lockedControls = Array.from(overlayRoot.querySelectorAll('[data-search-service-field], [name="search-service-type"], [data-overlay-confirm]')).map(function map(control) {
         return { control: control, disabled: control.disabled };
       });
       lockedControls.forEach(function lock(item) { item.control.disabled = true; });
       testButton.disabled = true;
       testButton.setAttribute("aria-busy", "true");
-      testButton.innerHTML = dom.icon("loader-circle", 15, "is-spinning") + "测试中";
-      setDraftResult("idle", "正在自动检查连接和返回格式…");
+      testButton.innerHTML = dom.icon("loader-circle", 15, "is-spinning") + "测试连通性";
+      setDraftResult("", "");
       dom.hydrateIcons(testButton);
       window.setTimeout(function finishTest() {
         if (!testButton.isConnected) return;
@@ -672,17 +721,21 @@
         lockedControls.forEach(function unlock(item) { item.control.disabled = item.disabled; });
         testButton.disabled = false;
         testButton.removeAttribute("aria-busy");
-        testButton.innerHTML = dom.icon("search-check", 15) + "自动测试";
+        testButton.innerHTML = dom.icon("plug-zap", 15) + "测试连通性";
         dom.hydrateIcons(testButton);
-        editor.dataset.searchServiceTested = result.passed ? "true" : "false";
-        setDraftResult(result.passed ? "success" : "failed", result.message);
+        if (!result.passed) {
+          invalidateTest(result.message, "failed");
+          return;
+        }
+        editor.dataset.searchServiceTested = "true";
+        renderTestResult(result);
         syncConfirmState();
       }, 420);
     });
 
     updatePresentation();
     syncConfirmState();
-    if (editor.dataset.searchServiceTested === "true") setDraftResult("success", "上次测试通过；修改连接或映射后可重新测试。");
+    if (editor.dataset.searchServiceTested === "true") renderTestResult(actions.testExternalSearchServiceDraft(readSearchServiceEditor(overlayRoot, service)));
   }
 
   function openSearchServiceEditor(service, pageRoot, route) {
@@ -695,10 +748,9 @@
       onConfirm: function onConfirm(dialog) {
         var payload = readSearchServiceEditor(dialog, service);
         var error = dialog.querySelector("[data-search-service-form-error]");
-        var requiresCredential = payload.authType !== "none" && !payload.credential && !payload.credentialConfigured;
-        var missingTarget = payload.serviceType === "custom" ? !payload.path || !payload.mapping.resultPath : !payload.indexName;
+        var missingTarget = payload.serviceType === "custom" ? !payload.path : !payload.indexName;
         var message = "";
-        if (!payload.name || !payload.endpoint || missingTarget || requiresCredential || (payload.authType === "basic" && !payload.username)) message = "请完成服务名称和连接信息。";
+        if (!payload.name || !payload.endpoint || missingTarget) message = "请完成服务名称和连接信息。";
         if (message) {
           error.hidden = false;
           error.textContent = message;
@@ -723,7 +775,7 @@
       footer.classList.add("model-editor__footer", "database-editor__footer");
       var testGroup = document.createElement("div");
       testGroup.className = "model-editor__footer-test";
-      testGroup.innerHTML = '<button type="button" class="btn btn--secondary" data-search-service-draft-test>' + dom.icon("search-check", 15) + '自动测试</button><div class="model-draft-result" role="status" aria-live="polite" data-search-service-draft-result hidden></div>';
+      testGroup.innerHTML = '<button type="button" class="btn btn--secondary" data-search-service-draft-test>' + dom.icon("plug-zap", 15) + '测试连通性</button><div class="model-draft-result" role="status" aria-live="polite" data-search-service-draft-result hidden></div>';
       footer.insertBefore(testGroup, footer.firstChild);
       dom.hydrateIcons(testGroup);
     }
@@ -744,10 +796,14 @@
     });
     root.querySelectorAll("[data-search-service-test]").forEach(function each(button) {
       button.addEventListener("click", function handle() {
-        var tested = actions.testExternalSearchService(button.dataset.searchServiceTest);
-        var message = tested && tested.lastCheck ? tested.lastCheck.message : "无法测试当前服务。";
-        overlay.toast(tested && tested.status === "available" ? "检索测试通过" : "检索测试失败", message, tested && tested.status === "available" ? "success" : "danger");
-        rerenderSearchServices(root, route);
+        var serviceId = button.dataset.searchServiceTest;
+        if (actions.markExternalSearchServiceTesting && actions.markExternalSearchServiceTesting(serviceId)) rerenderSearchServices(root, route);
+        window.setTimeout(function finishTest() {
+          var tested = actions.testExternalSearchService(serviceId);
+          var message = tested && tested.lastCheck ? tested.lastCheck.message : "无法测试当前服务。";
+          overlay.toast(tested && tested.status === "available" ? "检索测试通过" : "检索测试失败", message, tested && tested.status === "available" ? "success" : "danger");
+          rerenderSearchServices(root, route);
+        }, 420);
       });
     });
     root.querySelectorAll("[data-search-service-delete]").forEach(function each(button) {

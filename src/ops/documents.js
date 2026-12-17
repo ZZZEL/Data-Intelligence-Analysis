@@ -240,7 +240,7 @@
     var uploadLabel = folder ? "上传到当前文件夹" : "上传文档";
     var createLabel = "新建文件夹";
     var folderActions = '<button type="button" class="document-directory-icon-action" data-local-folder-upload aria-label="' + uploadLabel + '" title="' + uploadLabel + '">' + dom.icon("upload", 15) + '</button><button type="button" class="document-directory-icon-action" data-local-folder-create-child aria-label="' + createLabel + '" title="' + createLabel + '">' + dom.icon("folder-plus", 15) + "</button>";
-    if (folder && !folder.system) folderActions += '<button type="button" class="document-directory-icon-action document-directory-icon-action--danger" data-local-folder-delete="' + esc(folder.id) + '" aria-label="删除文件夹" title="删除空文件夹">' + dom.icon("trash-2", 15) + "</button>";
+    folderActions += '<button type="button" class="document-directory-icon-action document-directory-icon-action--danger"' + (folder ? ' data-local-folder-delete="' + esc(folder.id) + '" title="删除文件夹"' : ' aria-disabled="true" data-local-folder-delete-blocked="true" title="根目录不可删除"') + ' aria-label="删除文件夹">' + dom.icon("trash-2", 15) + "</button>";
     return dom.pageHeader({
       title: "文档管理",
       actions: dom.button("上传文档", { variant: "primary", icon: "upload", attrs: "data-local-document-upload" }),
@@ -609,15 +609,25 @@
       clearPendingFolderNameClick();
       if (button.matches("[data-local-document-upload], [data-local-folder-upload]")) router.navigate("local-documents/upload?step=upload" + (currentFolderId === "all" ? "" : "&folder=" + encodeURIComponent(currentFolderId)));
       if (button.matches("[data-local-folder-create-child]")) beginInlineFolderCreate(root, store.getState(), currentFolderId);
+      if (data.localFolderDeleteBlocked === "true") overlay.toast("无法删除", "根目录不可删除。", "warning");
       if (data.localFolderDelete) {
         var deleteFolder = find(localFolders(store.getState()), data.localFolderDelete);
-        if (deleteFolder) overlay.confirm({ title: "删除文件夹", confirmLabel: "确认删除", confirmVariant: "danger", body: '<p>仅空文件夹可以删除。确认删除“' + esc(deleteFolder.name) + '”吗？</p>', onConfirm: function remove() {
-          var removed = actions.deleteDocumentFolder(deleteFolder.id);
-          if (!removed) { overlay.toast("无法删除文件夹", "请先移动其中的文件或删除子文件夹。", "warning"); return false; }
-          router.navigate("local-documents");
-          overlay.toast("文件夹已删除", deleteFolder.name, "success");
-          return true;
-        } });
+        if (deleteFolder) {
+          var deleteState = store.getState();
+          var childFolderCount = (deleteState.documentFolders || []).filter(function childFolder(candidate) { return candidate.parentId === deleteFolder.id; }).length;
+          var folderFileCount = (deleteState.fileAssets || []).filter(function folderFile(asset) { return asset.folderId === deleteFolder.id; }).length;
+          if (childFolderCount || folderFileCount) {
+            overlay.confirm({ title: "无法删除文件夹", cancelLabel: false, confirmLabel: "知道了", body: '<p>“' + esc(deleteFolder.name) + '”包含 ' + number(folderFileCount) + ' 个文档、' + number(childFolderCount) + ' 个子文件夹。请先移动或删除其中的内容。</p>' });
+          } else {
+            overlay.confirm({ title: "删除文件夹", confirmLabel: "确认删除", confirmVariant: "danger", body: '<p>确认删除空文件夹“' + esc(deleteFolder.name) + '”吗？</p>', onConfirm: function remove() {
+              var removed = actions.deleteDocumentFolder(deleteFolder.id);
+              if (!removed) { overlay.toast("无法删除文件夹", "请先移动其中的文件或删除子文件夹。", "warning"); return false; }
+              router.navigate("local-documents");
+              overlay.toast("文件夹已删除", deleteFolder.name, "success");
+              return true;
+            } });
+          }
+        }
       }
       if (data.directorySelect && data.directoryScope === "local-documents") navigateToFolder(data.directorySelect);
       if (data.directoryToggle && data.directoryScope === "local-documents") {

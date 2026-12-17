@@ -580,7 +580,7 @@
         '<article class="retrieval-message retrieval-message--result" tabindex="-1" data-retrieval-result><div class="retrieval-message__avatar">' + dom.icon("search-check", 16) + '</div><div class="retrieval-message__content"><div class="retrieval-message__label">检索证据</div><p>' + esc((test.evidence || []).length ? "本次回答使用了以下证据片段。" : "本次未返回符合要求的证据。") + '</p>' +
         '<div class="retrieval-evidence-list">' + evidenceRows(test, comparison) + '</div></div></article>';
     } else {
-      chatBody = '<div class="retrieval-chat-empty">' + dom.icon("message-square-text", 22) + '<strong>开始一次完整 RAG 测试</strong><span>发送问题后，将依次展示生成回答、引用证据、性能、检索与答案质量指标。</span></div>';
+      chatBody = '<div class="retrieval-chat-empty">' + dom.icon("message-square-text", 22) + '<strong>请发起检索测试</strong></div>';
     }
     var rerankReady = !operator.rerankEnabled || readyRerankerModels(state).length > 0;
     return dom.pageHeader({ title: "检索测试" }) +
