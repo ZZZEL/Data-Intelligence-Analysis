@@ -55,7 +55,7 @@ const exposed = appSource.replace(/\n  handleRoute\(\);\n\}\)\(window, document\
     setAnalysisVersion, evidenceContext, createVerificationState,
     activeVerification, setVerificationChoice, runVerificationGroup, verificationResultMarkdown,
     renderPlanTrack, renderComposer, renderComposerVerification, renderProcessUnit,
-    openProcessDetails, toggleProcess, renderRetrievalItems, activeRetrieval, createRetrievalState, runRetrieval,
+    openProcessDetails, refreshVerification, toggleProcess, renderRetrievalItems, activeRetrieval, createRetrievalState, runRetrieval,
     renderSourceIndex, sourceKindMeta,
     createCalculationState, activeCalculation, calculationContext, renderCalculationRow,
     runCalculation, runExecutionItem };
@@ -65,6 +65,64 @@ vm.runInContext(exposed, context);
 const app = window.__TEST__;
 const evidence = window.Client2Evidence;
 const calculation = window.Client2Calculation;
+const conflict = window.CHAT_DEMO_DATA.scenario.verificationConflict;
+const procurement = conflict.sources.find((source) => source.choice === 'procurement');
+const warehouse = conflict.sources.find((source) => source.choice === 'warehouse');
+const formatQuantity = (source) => new Intl.NumberFormat('zh-CN').format(source.quantity);
+
+function probeDrawerScrolling() {
+  const dialogRoot = roots.get('dialog-root');
+  const previousQuery = dialogRoot.querySelector;
+  const previousFrame = window.requestAnimationFrame;
+  const queuedFrames = [];
+  const body = { ...element(), scrollTop: 40, clientHeight: 400, scrollHeight: 1200 };
+  body.getBoundingClientRect = () => ({ top: 100, bottom: 500, height: 400 });
+  const records = [
+    { id: 'web-duplicates', offset: 30 },
+    { id: 'web-crosscheck', offset: 500, headerOffset: 72 }
+  ].map(({ id, offset, headerOffset }) => {
+    const header = headerOffset === undefined ? null : {
+      getBoundingClientRect: () => ({ top: 100 + offset + headerOffset - body.scrollTop, height: 32 })
+    };
+    return {
+      ...element(), dataset: { verificationRecord: id }, header,
+      querySelector: (selector) => selector === 'header' ? header : null,
+      getBoundingClientRect: () => ({ top: 100 + offset - body.scrollTop, height: 240 }),
+      scrollIntoView() { assert.fail('record targeting must scroll only the drawer, not the document'); }
+    };
+  });
+  body.querySelectorAll = (selector) => selector === '[data-verification-record]' ? records : [];
+  dialogRoot.querySelector = (selector) => selector === '.dialog-body' ? body : null;
+  window.requestAnimationFrame = (callback) => { queuedFrames.push(callback); return queuedFrames.length; };
+  return {
+    body, records, queuedFrames,
+    flush() { while (queuedFrames.length) queuedFrames.shift()(16); },
+    restore() { dialogRoot.querySelector = previousQuery; window.requestAnimationFrame = previousFrame; }
+  };
+}
+
+function assertSelectedSource(markup, source) {
+  assert.ok(markup.includes(source.title), 'the outcome must identify the selected source');
+  assert.ok(markup.includes(formatQuantity(source)), 'the outcome must retain the selected source quantity');
+  assert.doesNotMatch(markup, /事实已核实|冲突已解决|待核实差额|补充锁货凭证|补充条件情景对比/);
+}
+
+function sourceRows(markup) {
+  const rows = new Map();
+  for (const match of markup.matchAll(/<li\b[^>]*\bdata-verification-source="([^"]+)"[^>]*>[\s\S]*?<\/li>/g)) {
+    assert.ok(!rows.has(match[1]), 'each source appears once in its process record');
+    rows.set(match[1], match[0]);
+  }
+  return rows;
+}
+
+function assertCurrentStep(markup, recordId) {
+  const current = [...markup.matchAll(/<(?:div|section)\b[^>]*\baria-current="step"[^>]*>/g)];
+  assert.equal(current.length, 1, 'each view must identify exactly one current verification step');
+  assert.ok(current[0][0].includes('data-verification-record="' + recordId + '"'), 'both views must identify the same active record');
+  assert.match(current[0][0], /class="[^"]*\bis-current\b[^"]*"/);
+  assert.equal((markup.match(/class="c2-verification-current-label">当前步骤<\/span>/g) || []).length, 1);
+}
 
 function composerPrompt(markup) {
   const match = markup.match(/<aside\b(?=[^>]*\bdata-composer-verification\b)([^>]*)>([\s\S]*?)<\/aside>/);
@@ -101,7 +159,7 @@ assert.equal(app.activeCalculation().status, 'pending');
 assert.equal(app.activeCalculation().completed, 0);
 assert.match(app.renderCalculationRow(), /hidden/, 'calculation is hidden before analysis');
 assert.equal(app.state.composerDraft, window.CHAT_DEMO_DATA.scenario.originalQuestion);
-assert.equal(app.state.pendingFiles.length, 4);
+assert.equal(app.state.pendingFiles.length, window.CHAT_DEMO_DATA.scenario.attachments.length);
 assert.match(roots.get('app').innerHTML, /<h1[^>]*>开始一次数据智能分析<\/h1>/);
 assert.ok(roots.get('app').innerHTML.includes('输入问题并上传资料，我会先理解目标、确认分析思路，再制定执行计划。'));
 assert.doesNotMatch(roots.get('app').innerHTML, /<h1[^>]*>铜采购签约决策<\/h1>/);
@@ -109,7 +167,7 @@ assert.doesNotMatch(roots.get('app').innerHTML, /aria-label="数据智能分析�
 assert.match(composerPrompt(app.renderComposer()).attributes, /\bhidden\b/, 'the prefilled case must not show choices before sending');
 assert.doesNotMatch(app.renderComposer(), /data-action="choose-verification"/);
 for (const attachment of window.CHAT_DEMO_DATA.scenario.attachments) {
-  assert.ok(roots.get('app').innerHTML.includes(attachment.name), 'the draft must retain all four attachments');
+  assert.ok(roots.get('app').innerHTML.includes(attachment.name), 'the draft must retain all scenario attachments');
 }
 window.location.hash = '#/client2/chat/new';
 app.handleRoute();
@@ -149,9 +207,8 @@ for (const source of app.activeSources()) {
 assert.doesNotMatch(app.renderSourceIndex(), /上传文件|上传资料|内部知识</);
 
 function clickAction(action, data = {}) {
-  const control = { dataset: { action, ...data }, closest() { return null; } };
-  const target = { closest(selector) { return selector === '[data-action]' ? control : null; } };
-  listeners.get('click')({ target, preventDefault() {} });
+  const control = { dataset: { action, ...data }, closest(selector) { return selector === '[data-action]' ? control : null; } };
+  listeners.get('click')({ target: control, preventDefault() {} });
 }
 
 // After searching the case stops at a real reply checkpoint, before final output.
@@ -163,7 +220,7 @@ assert.ok(app.state.stage < window.CHAT_DEMO_DATA.scenario.result.stage);
 const checkpointMarkup = app.renderAnalysisMessage();
 assert.match(thinkingDisclosure(checkpointMarkup).opening, /\bopen(?:\s|=|>)/);
 assert.doesNotMatch(checkpointMarkup, /data-action="choose-verification"/, 'the timeline must not duplicate composer choices');
-assert.match(checkpointMarkup, /data-verification-record="web-reply"/);
+assert.doesNotMatch(checkpointMarkup, /c2-verification-followup|data-conflict-source|data-verification-source/, 'the timeline keeps only concise process results');
 assert.doesNotMatch(checkpointMarkup, /data-evidence-summary|c2-verification-summary|data-action="open-verification"/, 'the global verification summary is removed');
 const checkpointComposer = app.renderComposer();
 const checkpointPrompt = composerPrompt(checkpointComposer);
@@ -227,7 +284,10 @@ for (const [id, kind] of [['retrieval-knowledge', 'evidence-results'], ['retriev
   assert.equal(app.state.dialog.kind, kind);
   assert.equal(app.state.dialog.processId, id);
   assert.doesNotMatch(app.state.dialog.body, /c2-verification-summary|5 项核验|data-action="locate-verification"/);
-  if (id.startsWith('verification-')) assert.equal((app.state.dialog.body.match(/class="c2-verification-detail-section"/g) || []).length, 2);
+  if (id.startsWith('verification-')) {
+    assert.equal(app.state.dialog.title, '证据核验详情', 'every verification drawer has one generic title');
+    assert.equal((app.state.dialog.body.match(/class="c2-verification-detail-section(?:\s[^"]*)?"/g) || []).length, 2);
+  }
 }
 assert.match(app.state.dialog.body, /多源比对/);
 app.openProcessDetails('verification-knowledge');
@@ -248,6 +308,62 @@ for (const key of ['Enter', ' ']) {
   listeners.get('keydown')({ target: contentControl, key, preventDefault() { prevented = true; } });
   assert.equal(prevented, true, 'static detail areas remain keyboard-inspectable as one control');
   assert.equal(app.state.dialog.processId, 'verification-knowledge');
+}
+
+// Targeting a conflict waits for its drawer layout and never moves another
+// drawer after the user closes it, opens something else, or starts a new run.
+const drawerProbe = probeDrawerScrolling();
+try {
+  const pageScroll = document.body.scrollTop;
+  app.openProcessDetails('verification-web');
+  assert.equal(drawerProbe.queuedFrames.length, 0, 'ordinary detail opening must not force a record scroll');
+  assert.equal(drawerProbe.body.scrollTop, 40);
+  app.openProcessDetails('verification-web', 'web-crosscheck');
+  assert.ok(drawerProbe.queuedFrames.length > 0, 'record positioning waits for layout');
+  assert.equal(drawerProbe.body.scrollTop, 40);
+  drawerProbe.flush();
+  const targetTop = drawerProbe.records[1].header.getBoundingClientRect().top;
+  assert.ok(targetTop >= 100 && targetTop < 148, 'the record heading, rather than its section container, must begin near the drawer top');
+  assert.equal(document.body.scrollTop, pageScroll, 'record targeting must leave page scrolling alone');
+
+  drawerProbe.body.scrollTop = 40;
+  app.openProcessDetails('verification-web', 'web-duplicates');
+  drawerProbe.flush();
+  const fallbackTop = drawerProbe.records[0].getBoundingClientRect().top;
+  assert.ok(fallbackTop >= 100 && fallbackTop < 148, 'records without a header remain locatable');
+
+  drawerProbe.body.scrollTop = 40;
+  const timelineControl = { dataset: { action: 'inspect-process', processId: 'verification-web' } };
+  const timelineRecord = { dataset: { verificationRecord: 'web-crosscheck' } };
+  const timelineText = {
+    closest(selector) {
+      return selector === '[data-action]' ? timelineControl : selector === '[data-verification-record]' ? timelineRecord : null;
+    }
+  };
+  listeners.get('click')({ target: timelineText, preventDefault() {} });
+  assert.equal(app.state.dialog.processId, 'verification-web');
+  drawerProbe.flush();
+  const clickedHeaderTop = drawerProbe.records[1].header.getBoundingClientRect().top;
+  assert.ok(clickedHeaderTop >= 100 && clickedHeaderTop < 148, 'clicking a timeline record must target that record heading in the drawer');
+
+  drawerProbe.body.scrollTop = 40;
+  app.openProcessDetails('verification-web', 'missing-record');
+  drawerProbe.flush();
+  assert.equal(drawerProbe.body.scrollTop, 40, 'missing records must not reposition the drawer');
+
+  for (const cancel of [
+    () => clickAction('close-dialog'),
+    () => app.openProcessDetails('verification-knowledge'),
+    () => { app.state.runId += 1; }
+  ]) {
+    drawerProbe.body.scrollTop = 40;
+    app.openProcessDetails('verification-web', 'web-crosscheck');
+    cancel();
+    drawerProbe.flush();
+    assert.equal(drawerProbe.body.scrollTop, 40, 'a stale positioning callback must not move the current view');
+  }
+} finally {
+  drawerProbe.restore();
 }
 app.state.dialog = null;
 
@@ -325,25 +441,81 @@ assert.match(completeCalculationDetails, /不外推全年损益/);
 const records = evidence.verificationRecords(app.evidenceContext());
 assert.equal(records.length, 4);
 assert.deepEqual([...new Set(records.map((record) => record.category))], ['信息去重', '版本选择', '多源比对']);
+for (const record of records) {
+  assert.ok(record.processSources.length, 'all verification kinds describe the source content before their outcome');
+  const detail = evidence.renderVerificationDetailCopy(record, true, { status: 'waiting', choice: null });
+  const rows = sourceRows(detail);
+  assert.equal(rows.size, record.processSources.length);
+  for (const [index, source] of record.processSources.entries()) {
+    const row = rows.get(source.id);
+    assert.ok(row, 'each process source has its own row');
+    for (const content of ['来源' + (index + 1), source.title, source.content]) assert.ok(row.includes(content));
+    if (source.locator) assert.ok(row.includes(source.locator));
+  }
+  assert.ok(detail.indexOf('处理过程') < detail.indexOf('data-verification-source='));
+  if (record.choiceOptions?.length) {
+    assert.doesNotMatch(detail, /data-verification-result|处理结果|等待选择/, 'a record awaiting a choice must not display a result block');
+  } else {
+    assert.ok(detail.lastIndexOf('</li>') < detail.indexOf('处理结果'));
+    assert.ok(detail.includes(record.result), 'automatically completed records retain their result while another record awaits a choice');
+  }
+  assert.equal(detail.includes('c2-conflict-highlight'), Boolean(record.conflict));
+  assert.doesNotMatch(detail, /c2-conflict-source__quantity|<h4>来源对比<\/h4>|c2-conflict-subject/);
+}
+
+// The detail component also accepts unrelated textual evidence and any number
+// of sources; these cases must not inherit the copper example's presentation.
+const genericSources = [
+  { id: 'policy-a', title: '出差制度', locator: '第 3 条', content: '出差申请需部门负责人批准。' },
+  { id: 'policy-b', title: '审批记录', content: '部门负责人已批准本次申请。' },
+  { id: 'policy-c', title: '补充说明', locator: '附录', content: '特殊事项另行审批。' }
+];
+for (const count of [1, 3]) {
+  const generic = { input: '核对审批材料', result: '已保留适用材料。', processSources: genericSources.slice(0, count) };
+  const markup = evidence.renderVerificationDetailCopy(generic, true, { status: 'done' });
+  assert.equal(sourceRows(markup).size, count);
+  assert.ok(markup.includes(genericSources[count - 1].content));
+  assert.match(markup, /已保留适用材料/);
+  assert.doesNotMatch(markup, /c2-conflict-highlight|已锁定|2,000|1,200|铜|吨/);
+  const pending = evidence.renderVerificationDetailCopy(generic, false, { status: 'running' });
+  assert.match(pending, /核对审批材料|正在核验/);
+  assert.equal(sourceRows(pending).size, 0, 'a running check must not show source details before completion');
+  assert.ok(!pending.includes(generic.result));
+}
+const escapedDetail = evidence.renderVerificationDetailCopy({
+  input: '核对特殊字符', result: '保留 A&B 的说明',
+  processSources: [{ id: 'literal', title: 'A&B 文档', locator: '章节 <一>', content: '范围 <待确认> & 保留说明' }],
+  conflict: { text: 'A&B 对 <范围> 的说明不一致' }
+}, true, { status: 'done' });
+assert.ok(escapedDetail.includes('A&amp;B 文档'));
+assert.ok(escapedDetail.includes('章节 &lt;一&gt;'));
+assert.ok(escapedDetail.includes('范围 &lt;待确认&gt; &amp; 保留说明'));
+assert.ok(escapedDetail.includes('A&amp;B 对 &lt;范围&gt; 的说明不一致'));
+assert.doesNotMatch(escapedDetail, /<待确认>|<范围>|<一>/);
+
 for (const group of ['knowledge', 'web']) {
   const groupRecords = records.filter((record) => record.group === group);
   const pending = app.createVerificationState(false);
   assert.equal(evidence.renderVerificationItems(group, app.evidenceContext(), pending[group]), '');
   const first = evidence.renderVerificationItems(group, app.evidenceContext(), { status: 'running', completed: 0 });
+  assertCurrentStep(first, groupRecords[0].id);
   assert.ok(first.includes(groupRecords[0].input));
-  assert.ok(!first.includes(groupRecords[0].details[0]), 'a running check must not reveal its future evidence');
+  assert.doesNotMatch(first, /data-verification-source=/, 'a running check must not reveal its future evidence');
   assert.ok(!first.includes(groupRecords[1].input), 'later checks appear progressively');
   const secondProgress = { status: 'running', completed: 1 };
   const second = evidence.renderVerificationItems(group, app.evidenceContext(), secondProgress);
+  assertCurrentStep(second, groupRecords[1].id);
   assert.ok(second.includes(groupRecords[0].category));
   assert.ok(second.includes(groupRecords[0].result));
-  assert.ok(!second.includes(groupRecords[0].details[0]), 'completed checks retain only the category and result in the timeline');
+  assert.doesNotMatch(second, /data-verification-source=|c2-verification-followup/, 'completed checks retain only the category and result in the timeline');
   assert.ok(second.includes(groupRecords[1].input));
-  assert.ok(!second.includes(groupRecords[1].details[0]));
   assert.equal((second.match(/class="c2-verification-item__result"/g) || []).length, 2);
   const drawer = evidence.renderVerificationGroup(group, app.evidenceContext(), { ...pending, [group]: secondProgress });
-  assert.ok(drawer.includes(groupRecords[0].details[0]));
-  assert.ok(!drawer.includes(groupRecords[1].details[0]));
+  assertCurrentStep(drawer, groupRecords[1].id);
+  const partialRows = sourceRows(drawer);
+  assert.equal(partialRows.size, groupRecords[0].processSources.length);
+  for (const source of groupRecords[0].processSources) assert.ok(partialRows.has(source.id));
+  for (const source of groupRecords[1].processSources) assert.ok(!partialRows.has(source.id), 'later checks must not reveal their source details');
   assert.match(drawer, /<h4>处理过程<\/h4>/);
   assert.match(drawer, /<h4>处理结果<\/h4>/);
   assert.ok(drawer.includes(groupRecords[0].result));
@@ -352,7 +524,7 @@ for (const group of ['knowledge', 'web']) {
     assert.ok(!drawer.includes(record.title), 'redundant verification subheadings are removed');
   }
   assert.match(drawer, /正在核验/);
-  assert.equal((drawer.match(/class="c2-verification-detail-section"/g) || []).length, 2);
+  assert.equal((drawer.match(/class="c2-verification-detail-section(?:\s[^"]*)?"/g) || []).length, 2);
   assert.doesNotMatch(drawer + second, /<button\b|<a\b|<summary\b|role="button"|data-action=/, 'step contents have no independent controls');
   assert.doesNotMatch(drawer, /查看依据|c2-verification-source-names|来源：/);
   for (const record of records.filter((entry) => entry.group !== group)) {
@@ -360,10 +532,19 @@ for (const group of ['knowledge', 'web']) {
   }
 }
 const waitingGroup = evidence.renderVerificationGroup('web', app.evidenceContext(), app.activeVerification());
-assert.equal((waitingGroup.match(/class="c2-verification-detail-section"/g) || []).length, 2, 'human confirmation belongs to information corroboration, not a fifth item');
-assert.ok(waitingGroup.indexOf('data-verification-record="web-reply"') > waitingGroup.indexOf('data-verification-record="web-crosscheck"'));
-assert.match(waitingGroup, /无法确认首批 2,000 吨指定规格能否按期锁定/);
-assert.match(waitingGroup, /未采用“货源已锁定”的结论/, 'the detailed comparison must explicitly reject unsupported supply certainty');
+assert.equal((waitingGroup.match(/class="c2-verification-detail-section(?:\s[^"]*)?"/g) || []).length, 2, 'human confirmation belongs to information corroboration, not a fifth item');
+assertCurrentStep(waitingGroup, 'web-crosscheck');
+assert.match(waitingGroup, /data-verification-record="web-crosscheck"[^>]*><header><span class="c2-verification-number">02<\/span><h3 class="c2-verification-category">多源比对<\/h3><span class="c2-verification-current-label">当前步骤<\/span><\/header>/, 'the numbered comparison heading must carry the current-step label');
+assert.ok(waitingGroup.includes(conflict.title), 'the drawer must name the field that conflicts');
+const waitingDetail = evidence.renderVerificationDetailCopy(records.find((record) => record.conflict), true, { status: 'waiting', choice: null });
+const waitingRows = sourceRows(waitingDetail);
+assert.equal(waitingRows.size, 2, 'the conflict uses the same compact source rows as other checks');
+for (const source of conflict.sources) assert.ok(waitingGroup.includes(source.excerpt));
+assert.match(waitingGroup, /冲突点/);
+assert.doesNotMatch(waitingDetail, /data-verification-result|处理结果|等待选择/, 'the waiting comparison exposes evidence and conflict without a premature result');
+assert.equal((waitingGroup.match(/data-verification-result/g) || []).length, 1, 'the drawer keeps only the other completed record’s result until a choice is made');
+assert.doesNotMatch(waitingGroup, /等待选择/);
+assert.doesNotMatch(waitingGroup, /待核实差额|占首批需求|补充锁货凭证|报价没有承诺可供数量/, 'the conflict should require only a source choice');
 
 // Retrieval details also stream progressively and preserve the same plain content contract.
 for (const group of ['knowledge', 'web']) {
@@ -418,27 +599,46 @@ assert.equal(await knowledgeRun, true);
 assert.equal(app.activeVerification().knowledge.status, 'done');
 assert.equal(app.activeVerification().knowledge.completed, 2);
 assert.equal(app.state.processExpanded['verification-knowledge'], false, 'completed verification collapses automatically');
-assert.equal(await app.runVerificationGroup('web', app.state.runId), false, 'web verification must pause before continuing to the answer');
+assert.equal(app.state.dialog, null, 'ordinary completed checks must not open a drawer');
+const automaticDrawerProbe = probeDrawerScrolling();
+try {
+  assert.equal(await app.runVerificationGroup('web', app.state.runId), false, 'web verification must pause before continuing to the answer');
+  assert.equal(app.state.dialog.kind, 'verification-results');
+  assert.equal(app.state.dialog.processId, 'verification-web', 'a conflict needing a choice must open its details automatically');
+  assert.equal(app.state.dialog.title, '证据核验详情');
+  assert.match(app.state.dialog.body, /data-verification-record="web-crosscheck"/);
+  assertCurrentStep(app.state.dialog.body, 'web-crosscheck');
+  for (const source of conflict.sources) assert.ok(app.state.dialog.body.includes(source.excerpt));
+  automaticDrawerProbe.flush();
+  assert.ok(automaticDrawerProbe.body.scrollTop > 400, 'automatic opening must target the conflict instead of the first check');
+  const automaticHeaderTop = automaticDrawerProbe.records[1].header.getBoundingClientRect().top;
+  assert.ok(automaticHeaderTop >= 100 && automaticHeaderTop < 148, 'automatic conflict positioning must show the numbered current-step heading');
+  clickAction('close-dialog');
+  app.refreshVerification();
+  assert.equal(app.state.dialog, null, 'refreshing a waiting check must respect a user-closed drawer');
+} finally {
+  automaticDrawerProbe.restore();
+}
 assert.equal(app.state.waitingFor, 'verification');
 assert.equal(app.state.replaying, false);
 assert.equal(app.activeVerification().web.choice, null);
 assert.equal(app.state.processExpanded['verification-web'], true, 'waiting verification remains expanded');
 const waitingMarkup = evidence.renderVerificationItems('web', app.evidenceContext(), app.activeVerification().web);
-assert.match(waitingMarkup, /data-verification-record="web-reply"/);
+assertCurrentStep(waitingMarkup, 'web-crosscheck');
 assert.doesNotMatch(waitingMarkup, /data-action="choose-verification"/, 'the running timeline only records that a reply is pending');
-assert.match(waitingMarkup, /c2-verification-followup is-waiting/);
-assert.match(waitingMarkup, /<strong>等待选择<\/strong>/);
-assert.doesNotMatch(waitingMarkup, /c2-verification-followup__icon|暂停|请在输入框上方选择|c2-verification-question/, 'the waiting followup has a plain title without a pause icon or duplicate instructions');
-assert.match(waitingMarkup, /报价没有承诺可供数量/);
+assert.doesNotMatch(waitingMarkup, /c2-verification-followup|data-conflict-source|data-verification-source/, 'the large comparison card must not return to the timeline');
+assert.match(waitingMarkup, /冲突/);
+assert.doesNotMatch(waitingMarkup, /待核实差额|占首批需求|补充锁货凭证|报价没有承诺可供数量/);
 assert.match(app.renderAnalysisMessage(), /<strong>证据核验<\/strong>/);
 assert.doesNotMatch(app.renderAnalysisMessage(), /证据核验 · 等待回复/);
 const waitingPrompt = composerPrompt(app.renderComposer()).content;
-assert.match(waitingPrompt, /id="c2-verification-prompt-title">需要你选择后才能继续<\/strong>/);
-assert.doesNotMatch(waitingPrompt, /c2-verification-prompt-reason|<p\b|无法确认首批 2,000 吨指定规格能否按期锁定/, 'the composer prompt contains only the fixed title and choices; the reason remains in the followup');
-assert.match(waitingPrompt, /data-choice="current"/);
-assert.match(waitingPrompt, /data-choice="compare"/);
-assert.ok(waitingPrompt.includes(evidence.verificationChoiceCopy({ choice: 'current' })));
-assert.ok(waitingPrompt.includes(evidence.verificationChoiceCopy({ choice: 'compare' })));
+assert.match(waitingPrompt, /id="c2-verification-prompt-title">请做出选择<\/strong>/);
+assert.doesNotMatch(waitingPrompt, /c2-verification-prompt-reason|<p\b|待核实差额|补充锁货凭证/, 'the composer prompt contains only its title and two source choices');
+assert.match(waitingPrompt, /data-choice="procurement"/);
+assert.match(waitingPrompt, /data-choice="warehouse"/);
+assert.ok(waitingPrompt.includes(evidence.verificationChoiceCopy({ choice: 'procurement' })));
+assert.ok(waitingPrompt.includes(evidence.verificationChoiceCopy({ choice: 'warehouse' })));
+for (const option of conflict.options) assert.equal(evidence.verificationChoiceCopy({ choice: option.value }), option.label);
 assert.equal((waitingPrompt.match(/data-action="choose-verification"/g) || []).length, 2);
 assert.equal((waitingPrompt.match(/<button\b/g) || []).length, 2, 'choosing an option requires no extra submit or confirm button');
 assert.doesNotMatch(waitingPrompt, /<input\b|<textarea\b|submit-verification-reply/);
@@ -446,36 +646,62 @@ assert.equal(evidence.renderVerificationPrompt(undefined), '');
 for (const status of ['pending', 'running', 'done']) {
   assert.equal(evidence.renderVerificationPrompt({ status, choice: null }), '', `no choices should be shown while ${status}`);
 }
-assert.equal(evidence.renderVerificationPrompt({ status: 'waiting', choice: 'current' }), '', 'an accepted reply must never display options again');
+assert.equal(evidence.renderVerificationPrompt({ status: 'waiting', choice: 'procurement' }), '', 'an accepted reply must never display options again');
+const genericOptions = [
+  { value: 'continue', label: '继续分析' },
+  { value: 'hold', label: '暂缓处理' },
+  { value: 'retain', label: '保留 A&B 的说明' }
+];
+const genericPrompt = evidence.renderVerificationPrompt({ status: 'waiting', choice: null }, genericOptions);
+assert.equal((genericPrompt.match(/data-action="choose-verification"/g) || []).length, 3, 'the prompt must support choices unrelated to a pair of sources');
+for (const option of genericOptions) assert.ok(genericPrompt.includes('data-choice="' + option.value + '"'));
+assert.ok(genericPrompt.includes('继续分析'));
+assert.ok(genericPrompt.includes('暂缓处理'));
+assert.ok(genericPrompt.includes('保留 A&amp;B 的说明'));
+assert.doesNotMatch(genericPrompt, /采用来源|2,000|1,200|吨/);
+const genericChoiceDetail = evidence.renderVerificationDetailCopy({
+  input: '核对审批材料', result: '等待处理', processSources: genericSources,
+  conflict: { text: '审批材料的适用范围不一致' }, choiceOptions: genericOptions
+}, true, { status: 'done', choice: 'hold' });
+assert.ok(genericChoiceDetail.includes('已选择：暂缓处理'), 'the result uses the selected generic option instead of a source-specific template');
+assert.match(genericChoiceDetail, /data-verification-result><h4>处理结果<\/h4>/, 'an accepted generic choice restores the result block');
+assert.doesNotMatch(genericChoiceDetail, /继续分析|已锁定|2,000|1,200|吨/);
 assert.doesNotMatch(waitingMarkup, /<input\b|<textarea\b|data-verification-reply|submit-verification-reply/);
-assert.doesNotMatch(waitingMarkup, /未采用“货源已锁定”的结论/, 'the timeline exposes a concise pause reason while the full comparison stays in the drawer');
+assert.doesNotMatch(waitingMarkup, /未采用“货源已锁定”的结论/, 'the timeline must not retain the previous evidence-gap scenario');
 
 const sourcesBeforeChoice = JSON.stringify(app.activeSources());
 const beforeInvalid = JSON.stringify(app.activeVerification());
 assert.equal(app.setVerificationChoice('custom', '   '), false);
 assert.equal(app.setVerificationChoice('custom', '请增加一个情景'), false, 'only the two displayed reply options are accepted');
 assert.equal(app.setVerificationChoice('unknown'), false);
+assert.equal(app.setVerificationChoice('current'), false, 'the previous analysis-mode choice is no longer accepted');
+assert.equal(app.setVerificationChoice('compare'), false, 'the previous two-scenario choice is no longer accepted');
 assert.equal(JSON.stringify(app.activeVerification()), beforeInvalid);
-assert.equal(app.setVerificationChoice('current'), true);
+assert.equal(app.setVerificationChoice('procurement'), true);
 assert.equal(app.state.waitingFor, null);
 assert.equal(app.activeVerification().web.status, 'done');
 assert.equal(app.state.processExpanded['verification-web'], false, 'accepting a reply collapses the completed verification');
 assert.match(composerPrompt(app.renderComposer()).attributes, /\bhidden\b/, 'accepting a choice must remove the composer prompt immediately');
 assert.doesNotMatch(app.renderComposer(), /data-action="choose-verification"/);
-assert.equal(app.setVerificationChoice('compare'), false, 'a repeated click must not replace an accepted decision');
-assert.equal(app.activeVerification().web.choice, 'current');
+assert.equal(app.setVerificationChoice('warehouse'), false, 'a repeated click must not replace an accepted decision');
+assert.equal(app.activeVerification().web.choice, 'procurement');
 const acceptedReply = evidence.renderVerificationItems('web', app.evidenceContext(), app.activeVerification().web);
+const acceptedDrawer = evidence.renderVerificationGroup('web', app.evidenceContext(), app.activeVerification());
+assert.equal((acceptedDrawer.match(/data-verification-result/g) || []).length, 2, 'both records display results once the choice is accepted');
+assert.ok(acceptedDrawer.includes('已选择：' + evidence.verificationChoiceCopy({ choice: 'procurement' })));
+assert.doesNotMatch(acceptedReply + acceptedDrawer, /aria-current="step"|\bis-current\b|c2-verification-current-label/, 'accepting a choice must clear the current-step indication in both views');
 assert.doesNotMatch(acceptedReply, /data-action="change-verification-choice"|>修改</, 'an accepted reply is immediately read-only');
-assert.match(acceptedReply, /c2-verification-followup is-resolved/);
-assert.match(acceptedReply, /已选择分析方式/);
-assert.ok(acceptedReply.includes(evidence.verificationChoiceCopy({ choice: 'current' })));
+assert.doesNotMatch(acceptedReply, /c2-verification-followup|data-conflict-source|data-verification-source/, 'the adopted choice remains a concise result without a comparison card');
+assert.ok(acceptedReply.includes(evidence.verificationChoiceCopy({ choice: 'procurement' })));
 assert.doesNotMatch(acceptedReply, /<strong>等待选择<\/strong>|暂停 · 需要你选择|请在输入框上方选择/);
 const acceptedState = JSON.stringify(app.activeVerification());
 clickAction('change-verification-choice');
 assert.equal(JSON.stringify(app.activeVerification()), acceptedState, 'the removed modify action cannot reopen the decision');
 assert.equal(app.state.waitingFor, null);
-assert.match(app.verificationResultMarkdown(), /按现有证据继续分析/);
-assert.equal(JSON.stringify(app.activeSources()), sourcesBeforeChoice, 'selecting an analysis route must not rewrite source facts');
+assertSelectedSource(app.verificationResultMarkdown(), procurement);
+assertSelectedSource(app.reportBody(), procurement);
+assert.equal(app.calculationContext().inputs.quantityTonnes, 2000, 'selected locked stock must not replace the contractual supply quantity');
+assert.equal(JSON.stringify(app.activeSources()), sourcesBeforeChoice, 'selecting a source must not rewrite source facts');
 
 // The normal calculation execution path must publish its three steps in order,
 // without another tool card or the removed global summary.
@@ -515,8 +741,9 @@ assert.match(finishedDisclosure.content, /aria-label="编辑初始思考"/, 'reo
 assert.doesNotMatch(finishedDisclosure.content, /data-evidence-summary|c2-verification-summary|5 项核验/);
 assert.doesNotMatch(finishedDisclosure.content, /data-action="change-verification-choice"|>修改</);
 const finalWebGroup = evidence.renderVerificationGroup('web', app.evidenceContext(), app.activeVerification());
-assert.equal((finalWebGroup.match(/class="c2-verification-detail-section"/g) || []).length, 2);
-assert.ok(finalWebGroup.includes(app.activeVerification().web.reply), 'information corroboration preserves the exact accepted choice');
+assert.equal((finalWebGroup.match(/class="c2-verification-detail-section(?:\s[^"]*)?"/g) || []).length, 2);
+assert.ok(finalWebGroup.includes('已选择：' + evidence.verificationChoiceCopy({ choice: 'procurement' })), 'the drawer outcome must preserve the adopted choice');
+for (const source of conflict.sources) assert.ok(finalWebGroup.includes(source.excerpt), 'choosing an option must preserve original source evidence');
 assert.doesNotMatch(finalWebGroup, /data-action="change-verification-choice"|data-action="choose-verification"/);
 assert.doesNotMatch(finishedDisclosure.content, /data-answer-body="result"/);
 assert.match(finishedDisclosure.after, /data-answer-body="result"/, 'the final answer must stay visible outside the collapsed process');
@@ -532,11 +759,12 @@ assert.equal(app.activeVerification().web.status, 'pending', 'stale runs must no
 
 app.state.verification = app.createVerificationState(true);
 app.state.waitingFor = 'verification';
-assert.equal(app.setVerificationChoice('compare'), true);
-assert.match(app.verificationResultMarkdown(), /补充条件情景对比/);
-assert.doesNotMatch(app.verificationResultMarkdown(), /货源已确认|货源已锁定/);
+assert.equal(app.setVerificationChoice('warehouse'), true);
+assertSelectedSource(app.verificationResultMarkdown(), warehouse);
+assert.equal(app.calculationContext().inputs.quantityTonnes, 2000, 'the second source still concerns locked stock, not contractual demand');
 
 const report = app.reportBody();
+assertSelectedSource(report, warehouse);
 for (let i = 1; i <= 6; i++) {
   assert.equal((report.match(new RegExp(`id="report-reference-${i}"`, 'g')) || []).length, 1);
 }
@@ -567,9 +795,10 @@ assert.equal(app.activeCalculation().status, 'pending');
 assert.equal(version1.calculation.status, 'done', 'a new run cannot reset the saved calculation');
 app.state.verification = app.createVerificationState(true);
 app.state.waitingFor = 'verification';
-assert.equal(app.setVerificationChoice('current'), true);
-assert.equal(app.activeVerification().web.choice, 'current');
-assert.equal(version1.verification.web.choice, 'compare', 'historical verification must be a separate snapshot');
+assert.equal(app.setVerificationChoice('procurement'), true);
+assert.equal(app.activeVerification().web.choice, 'procurement');
+assert.equal(version1.verification.web.choice, 'warehouse', 'historical verification must be a separate snapshot');
+assertSelectedSource(app.verificationResultMarkdown(), procurement);
 assert.match(app.activeSources().find((s) => s.id === 'spot-quotes').sourceVersion, /v2/);
 assert.match(app.reportBody(), /不同品牌与仓库的可交付条件存在明显差异/);
 app.setAnalysisVersion('1');
@@ -579,10 +808,12 @@ assert.equal(app.activeCalculation().status, 'done');
 assert.equal(app.activeCalculation().completed, 3);
 assert.equal(app.calculationContext().inputs, version1.calculationInputs);
 assert.match(app.renderCalculationRow(), /至少约 188 万元/, 'historical versions must render their saved calculation inputs');
-assert.equal(app.activeVerification().web.choice, 'compare');
-assert.equal(app.setVerificationChoice('current'), false, 'historical replies cannot be edited');
+assert.equal(app.activeVerification().web.choice, 'warehouse');
+assertSelectedSource(app.verificationResultMarkdown(), warehouse);
+assert.equal(app.setVerificationChoice('procurement'), false, 'historical replies cannot be edited');
 const historicalMarkup = evidence.renderVerificationItems('web', app.evidenceContext(), app.activeVerification().web);
 assert.doesNotMatch(historicalMarkup, /data-action="(?:change-verification-choice|choose-verification|submit-verification-reply)"/);
+assert.doesNotMatch(historicalMarkup, /aria-current="step"|\bis-current\b|c2-verification-current-label/, 'completed historical records must not show a current step from the latest run');
 const historicalPending = evidence.renderVerificationItems('web', app.evidenceContext(), app.createVerificationState(true).web);
 assert.doesNotMatch(historicalPending, /data-action="(?:change-verification-choice|choose-verification|submit-verification-reply)"/);
 app.state.verification = app.createVerificationState(true);

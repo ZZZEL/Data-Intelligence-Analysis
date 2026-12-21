@@ -18,6 +18,7 @@
     var paths = {
       search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
       check: '<path d="m5 12 4 4L19 6"/>',
+      alert: '<path d="m12 3 10 18H2L12 3Z"/><path d="M12 9v5m0 3h.01"/>',
       layers: '<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/>',
       arrow: '<path d="m9 5 7 7-7 7"/>',
       link: '<path d="M14 3h7v7M21 3l-9 9M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>',
@@ -140,16 +141,19 @@
   function verificationRecords(sources) {
     var normalized = normalizeSources(sources);
     var rules = findSource(normalized, 'internal-rules');
-    var spot = findSource(normalized, 'spot-quotes');
-    var market = findSource(normalized, 'market-signal');
+    var conflict = verificationConflict();
+    var rulesTitle = rules.title || '期现套保与投标履约管理办法';
+    var policyContent = '第 4.2 条：' + (rules.excerpt || '套保头寸应与真实现货风险保持对应；平仓、移仓或申请交割需要完成内部授权。') + '\n第 7.1 条：申请交割前，应完成交割品资格、仓库和资金审批。';
+    var webCapability = (global.CHAT_DEMO_DATA.scenario.capabilities || []).find(function capability(item) { return item.id === 'web'; });
+    var searchResults = sources && Array.isArray(sources.searchResults) ? sources.searchResults : webCapability && webCapability.searchResults || [];
     return [
       {
         id: 'knowledge-duplicates', group: 'knowledge', category: '信息去重', title: '合并重复制度片段',
         input: '同一制度的第 4.2、7.1 条被重复检索命中。',
         result: '合并 2 条重复命中，9 条候选剩余 7 条，保留条款原始出处。',
-        details: [
-          '《' + (rules.title || '期现套保与投标履约管理办法') + '》第 4.2 条「套保头寸调整」：关键词检索与语义检索各命中 1 次，条款正文及出处一致，合并为 1 条。',
-          '同一文件第 7.1 条「交割审批」：关键词检索与语义检索各命中 1 次，正文一致，合并为 1 条；两个条款均保留原始位置，再核对适用版本。'
+        processSources: [
+          { id: 'policy-keyword', title: rulesTitle, locator: '关键词检索命中 · 第 4.2、7.1 条', content: policyContent },
+          { id: 'policy-semantic', title: rulesTitle, locator: '语义检索命中 · 第 4.2、7.1 条', content: policyContent }
         ],
         sources: [{ id: 'internal-rules', label: '期现套保与投标履约管理办法 · 第 4.2、7.1 条' }]
       },
@@ -157,10 +161,9 @@
         id: 'knowledge-version', group: 'knowledge', category: '版本选择', title: '采用本次业务适用的制度',
         input: '《期现套保与投标履约管理办法》存在 2022、2023 两个版本。',
         result: '采用' + (rules.sourceVersion || currentPolicy) + '，排除 1 条旧版片段，最终保留 6 条。',
-        details: [
-          '《' + (rules.title || '期现套保与投标履约管理办法') + '》的 2022 年版与 2023 年 6 月生效版，均涉及期现套保与投标履约，本次对比两版的适用状态及相关条款。',
-          '2022 年版已被替代；2023 年版在本次业务时点已生效，因此采用 ' + (rules.sourceVersion || currentPolicy) + '，不依据文件更新时间简单选新。',
-          '保留的第 4.2 条要求：“' + (rules.excerpt || '套保头寸应与真实现货风险保持对应；平仓、移仓或申请交割需要完成内部授权。') + '”第 7.1 条要求申请交割前完成交割品资格、仓库和资金审批。'
+        processSources: [
+          { id: 'policy-previous', title: rulesTitle + ' · 2022 年版', locator: '版本状态', content: '已被 2023 年版替代，不适用于本次业务时点。' },
+          { id: 'policy-current', title: rulesTitle + ' · ' + (rules.sourceVersion || currentPolicy), locator: '版本状态 · 第 4.2、7.1 条', content: '本次业务时点已生效。\n' + policyContent }
         ],
         sources: [{ id: 'internal-rules', label: '期现套保与投标履约管理办法 · 2022 年版、2023 年版' }]
       },
@@ -168,25 +171,22 @@
         id: 'web-duplicates', group: 'web', category: '信息去重', title: '核对网页原始出处',
         input: '检查仓单、升贴水、期货行情、库存到货这 4 条网页结果。',
         result: '未发现重复转载，4 条结果分别保留；相同发布方不重复计为独立来源。',
-        details: [
-          '上期所《铜仓单日报》核对仓库注册与注销变化；《铜期货行情 CU2401》核对期货价格与持仓，信息对象不同，分别保留。',
-          'SMM《华东电解铜现货升贴水》关注升贴水、品牌价差与成交；《国内电解铜库存与到货观察》关注库存、到货与补库节奏，分别保留。',
-          '逐一核对标题、内容主题和原始出处，区分信息对象；同一发布方的多篇内容按一个来源计。'
-        ],
+        processSources: searchResults.map(function webSource(source) { return { id: source.id, title: source.title, locator: source.source + ' · 本轮检索摘要', content: source.snippet }; }),
         sources: [{ id: 'market-signal', label: '上海期货交易所、SMM · 本轮 4 条检索结果' }]
       },
       {
-        id: 'web-crosscheck', group: 'web', category: '多源比对', title: '比对市场信号与可交付货源',
-        input: '将现货报价的规格缺口，与升水、仓单变化进行比对。',
-        result: '多源信息共同支持供应趋紧；首批货源能否按期锁定仍不确定。',
-        details: [
-          '《' + (spot.title || '华东现货报价汇总.xlsx') + '》记录：“' + (spot.excerpt || '有效报盘超过 69,500 元/吨，部分指定规格显示无可交付库存。') + '”这反映了当前报盘及规格可得性。',
-          '《' + (market.title || '华东电解铜现货升贴水与仓单周报') + '》记录：“' + (market.excerpt || '华东现货升水扩大，可交割规格可得性下降；多类信号指向短期区域性货源紧张。') + '”仓单注销与升水走扩共同提供市场供应变化的线索。',
-          '未采用“货源已锁定”的结论：报价未承诺可供数量，仓单统计也不能证明指定规格的首批 2,000 吨已获供应方承诺按期交付，仍缺有效的锁量锁价确认。'
-        ],
-        sources: [{ id: 'spot-quotes', label: '华东现货报价汇总.xlsx' }, { id: 'market-signal', label: '华东电解铜现货升贴水与仓单周报' }]
+        id: 'web-crosscheck', group: 'web', category: '多源比对', title: '比对首批货物的锁定数量',
+        input: '正在比对采购台账与仓库确认单的已锁定数量。',
+        result: '发现 1 处冲突：两份记录的已锁定数量不一致。',
+        processSources: conflict.sources.map(function sourceDetail(source) { return { id: source.choice, title: source.title, locator: source.locator, content: source.excerpt }; }),
+        conflict: { text: conflict.title },
+        choiceOptions: conflict.options,
+        sources: conflict.sources.map(function sourceReference(source) { return { id: source.choice, label: source.title }; })
       }
-    ];
+    ].map(function recordDetails(record) {
+      record.details = record.processSources.map(function detail(source) { return source.content; });
+      return record;
+    });
   }
 
   function verificationProgress(records, progress) {
@@ -202,28 +202,34 @@
     return entries.slice(0, Math.min(entries.length, count));
   }
 
+  function verificationConflict() {
+    return global.CHAT_DEMO_DATA.scenario.verificationConflict || { title: '', sources: [], options: [] };
+  }
+
   function verificationChoiceCopy(progress) {
-    if (progress.choice === 'current') return '先按现有报价测算，把锁定货源列为执行前提。';
-    if (progress.choice === 'compare') return '分别分析货源能锁定和不能锁定时的两种方案。';
-    return progress.reply || '';
+    var option = (verificationConflict().options || []).find(function selected(item) { return item.value === progress.choice; });
+    return option ? option.label : progress.reply || '';
   }
 
-  function verificationChoiceReason() {
-    return '报价没有承诺可供数量，公开市场信息又显示供应偏紧，无法确认首批 2,000 吨指定规格能否按期锁定。';
+  function selectedRecordChoice(item, progress) {
+    return (item.choiceOptions || []).find(function selected(option) { return option.value === progress.choice; });
   }
 
-  function renderVerificationReply(progress, readOnly) {
-    if (progress.choice) {
-      return '<div class="c2-verification-reply"><span>你的选择</span><p>' + esc(verificationChoiceCopy(progress)) + '</p></div>';
-    }
-    return readOnly ? '<p class="c2-verification-question">此版本尚未作出选择。</p>' : '';
+  function isCurrentVerificationRecord(item, progress, index) {
+    if (progress.status === 'running') return index === progress.completed;
+    return progress.status === 'waiting' && !progress.choice && Boolean(item.choiceOptions && item.choiceOptions.length);
   }
 
-  function renderVerificationFollowup(item, progress, sources) {
-    if (item.id !== 'web-crosscheck' || !['waiting', 'done'].includes(progress.status)) return '';
-    var resolved = Boolean(progress.choice);
-    return '<div class="c2-verification-followup ' + (resolved ? 'is-resolved' : 'is-waiting') + '" data-verification-record="web-reply"><div class="c2-verification-followup__heading">' + (resolved ? '<span class="c2-verification-followup__icon" aria-hidden="true">' + icon('check') + '</span>' : '') + '<strong>' + (resolved ? '已选择分析方式' : '等待选择') + '</strong></div>' +
-      (resolved ? '' : '<p class="c2-verification-followup__reason">' + verificationChoiceReason() + '</p>') + renderVerificationReply(progress, Boolean(sources && sources.readOnly)) + '</div>';
+  function currentVerificationLabel(current) {
+    return current ? '<span class="c2-verification-current-label">当前步骤</span>' : '';
+  }
+
+  function renderVerificationSources(sources) {
+    return '<ol class="c2-verification-sources">' + sources.map(function sourceRow(source, index) {
+      return '<li class="c2-verification-source" data-verification-source="' + esc(source.id || index + 1) + '"><div class="c2-verification-source__heading"><span class="c2-verification-source__label">来源' + (index + 1) + '</span><strong>' + esc(source.title) + '</strong></div>' +
+        (source.locator ? '<small class="c2-verification-source__locator">' + esc(source.locator) + '</small>' : '') +
+        '<p class="c2-verification-source__content">' + esc(source.content) + '</p></li>';
+    }).join('') + '</ol>';
   }
 
   function renderVerificationItems(group, sources, progress) {
@@ -232,16 +238,21 @@
     if (current.status === 'pending') return '';
     return visibleVerificationRecords(records, group, current).map(function stepRecord(item, index) {
       var complete = index < current.completed;
-      var body = '<p class="c2-verification-item__result">' + (complete ? esc(item.result) : '正在核验：' + esc(item.input)) + '</p>';
-      return '<div class="c2-verification-item ' + (complete ? 'is-complete' : 'is-checking') + '" data-verification-record="' + item.id + '"><span class="c2-verification-item__status" aria-hidden="true">' + icon(complete ? 'check' : 'search') + '</span><div><strong>' + esc(item.category) + '</strong>' + body + (complete ? renderVerificationFollowup(item, current, sources) : '') + '</div></div>';
+      var isConflict = complete && Boolean(item.conflict);
+      var selected = selectedRecordChoice(item, current);
+      var currentStep = isCurrentVerificationRecord(item, current, index);
+      var result = selected ? '已选择：' + selected.label : item.result;
+      var body = '<p class="c2-verification-item__result">' + (complete ? esc(result) : '正在核验：' + esc(item.input)) + '</p>';
+      return '<div class="c2-verification-item ' + (complete ? 'is-complete' : 'is-checking') + (isConflict && !selected ? ' has-conflict' : '') + (currentStep ? ' is-current' : '') + '" data-verification-record="' + item.id + '"' + (currentStep ? ' aria-current="step"' : '') + '><span class="c2-verification-item__status" aria-hidden="true">' + icon(isConflict && !selected ? 'alert' : complete ? 'check' : 'search') + '</span><div><strong>' + esc(item.category) + '</strong>' + currentVerificationLabel(currentStep) + body + '</div></div>';
     }).join('');
   }
 
-  function renderVerificationPrompt(progress) {
+  function renderVerificationPrompt(progress, options) {
     if (!progress || progress.status !== 'waiting' || progress.choice) return '';
-    return '<strong id="c2-verification-prompt-title">需要你选择后才能继续</strong>' +
-      '<div class="c2-verification-options">' + ['current', 'compare'].map(function option(choice, index) {
-        return '<button type="button" data-action="choose-verification" data-choice="' + choice + '"><span class="c2-verification-option-number" aria-hidden="true">' + (index + 1) + '</span><span>' + verificationChoiceCopy({ choice: choice }) + '</span>' + icon('arrow') + '</button>';
+    var choices = options || verificationConflict().options || [];
+    return '<strong id="c2-verification-prompt-title">请做出选择</strong>' +
+      '<div class="c2-verification-options">' + choices.map(function option(choice, index) {
+        return '<button type="button" data-action="choose-verification" data-choice="' + esc(choice.value) + '"><span class="c2-verification-option-number" aria-hidden="true">' + (index + 1) + '</span><span>' + esc(choice.label) + '</span>' + icon('arrow') + '</button>';
       }).join('') + '</div>';
   }
 
@@ -274,8 +285,14 @@
   }
 
   function renderVerificationDetailCopy(item, complete, progress, sources) {
-    return '<div class="c2-verification-detail-process"><h4>处理过程</h4>' + (complete ? item.details.map(function detail(value) { return '<p>' + esc(value) + '</p>'; }).join('') : '<p>' + esc(item.input) + '</p><p>正在核验…</p>') + '</div>' +
-      (complete ? '<div class="c2-verification-detail-result"><h4>处理结果</h4><p>' + esc(item.result) + '</p></div>' + renderVerificationFollowup(item, progress, sources) : '');
+    if (!complete) return '<div class="c2-verification-detail-process"><h4>处理过程</h4><p>' + esc(item.input) + '</p><p>正在核验…</p></div>';
+    var process = item.processSources && item.processSources.length ? renderVerificationSources(item.processSources) : (item.details || []).map(function detail(value) { return '<p>' + esc(value) + '</p>'; }).join('');
+    var selected = selectedRecordChoice(item, progress || {});
+    var needsChoice = Boolean(item.choiceOptions && item.choiceOptions.length);
+    var result = selected ? '已选择：' + selected.label : item.result;
+    return '<div class="c2-verification-detail-process"><h4>处理过程</h4>' + process + '</div>' +
+      (item.conflict && item.conflict.text ? '<div class="c2-conflict-highlight"><span class="c2-conflict-highlight__icon">' + icon('alert') + '</span><p><strong>冲突点：</strong>' + esc(item.conflict.text) + '</p></div>' : '') +
+      (needsChoice && !selected ? '' : '<div class="c2-verification-detail-result" data-verification-result><h4>处理结果</h4><p>' + esc(result) + '</p></div>');
   }
 
   function renderVerificationGroup(group, sources, progressMap) {
@@ -285,7 +302,8 @@
     var shown = visibleVerificationRecords(records, group, progress);
     return '<div class="c2-evidence-panel c2-verification-group-details">' + shown.map(function recordSection(item, index) {
       var complete = index < progress.completed;
-      return '<section class="c2-verification-detail-section" data-verification-record="' + item.id + '"><header><span class="c2-verification-number">' + String(index + 1).padStart(2, '0') + '</span><h3 class="c2-verification-category">' + esc(item.category) + '</h3></header><div class="c2-verification-detail-copy">' + renderVerificationDetailCopy(item, complete, progress, sources) + '</div></section>';
+      var currentStep = isCurrentVerificationRecord(item, progress, index);
+      return '<section class="c2-verification-detail-section' + (currentStep ? ' is-current' : '') + '" data-verification-record="' + item.id + '"' + (currentStep ? ' aria-current="step"' : '') + '><header><span class="c2-verification-number">' + String(index + 1).padStart(2, '0') + '</span><h3 class="c2-verification-category">' + esc(item.category) + '</h3>' + currentVerificationLabel(currentStep) + '</header><div class="c2-verification-detail-copy">' + renderVerificationDetailCopy(item, complete, progress, sources) + '</div></section>';
     }).join('') + '</div>';
   }
 
@@ -310,6 +328,7 @@
     renderRetrieval: renderRetrieval,
     renderVerification: renderVerification,
     renderVerificationGroup: renderVerificationGroup,
+    renderVerificationDetailCopy: renderVerificationDetailCopy,
     renderVerificationItems: renderVerificationItems,
     renderVerificationStep: renderVerificationStep,
     renderVerificationPrompt: renderVerificationPrompt,

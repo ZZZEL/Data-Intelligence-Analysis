@@ -76,17 +76,28 @@
 .c2-verification-reply { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; padding: 10px 12px; margin-top: 10px; background: #f0f5fc; border-radius: 7px; outline: none; }
 .c2-verification-reply > span { color: #7b8da4; font-size: 10px; }
 .c2-verification-reply p { flex: 1; min-width: 150px; font-size: 11px; line-height: 1.8; color: #4d6585; margin: 0; }
-.c2-verification-followup { margin-top: 10px; padding: 12px 14px; border: 1px solid #e4cfac; border-radius: 8px; background: #fffbf3; }
-.c2-verification-followup__heading { display: flex; align-items: center; gap: 6px; color: #93621d; }
-.c2-verification-followup__icon { display: inline-flex; flex-shrink: 0; }
-.c2-verification-followup__icon svg { width: 14px; height: 14px; }
-.c2-verification-followup .c2-verification-followup__heading strong { font-size: 11px; font-weight: 600; color: inherit; }
-.c2-verification-followup.is-resolved { border-color: #dce5f2; background: #f9fbfe; }
-.c2-verification-followup.is-resolved .c2-verification-followup__heading { color: #557292; }
-.c2-verification-step__body .c2-verification-followup p, .dialog-body .c2-verification-followup p { font-size: 11px; line-height: 1.8; margin: 5px 0 0; color: #826942; }
-.c2-verification-followup .c2-verification-question { margin-left: 0; padding: 0; }
-.c2-verification-followup .c2-verification-reply { background: transparent; padding: 0; margin-top: 4px; }
-.c2-verification-followup.is-resolved .c2-verification-reply p { color: #557292; margin: 0; }
+.c2-verification-item > div { flex: 1; }
+.c2-verification-item.has-conflict .c2-verification-item__status { color: #b7791f; }
+.c2-verification-item.is-current { background: #edf4fe; border-left-color: #73a1dc; }
+.c2-verification-item.is-current > div > strong { color: #3569ad; }
+.c2-verification-current-label { display: inline-flex; align-items: center; margin-left: 9px; color: #527db4; font-size: 10px; font-weight: 500; line-height: 1.6; white-space: nowrap; }
+.c2-verification-detail-section.is-current > header { padding: 8px 10px; border-left: 2px solid #73a1dc; border-radius: 3px; background: #edf4fe; }
+.c2-verification-detail-section.is-current > header h3, .c2-verification-detail-section.is-current > header .c2-verification-number { color: #3569ad; }
+.c2-verification-detail-section > header .c2-verification-current-label { margin-left: auto; }
+.c2-verification-prompt .c2-verification-options { grid-template-columns: minmax(0, 1fr); }
+.c2-verification-sources { display: grid; gap: 10px; list-style: none; margin: 0; padding: 0; }
+.dialog-body .c2-verification-sources { list-style: none; margin: 0; padding: 0; }
+.dialog-body .c2-verification-sources > .c2-verification-source { min-width: 0; margin: 0; padding: 0 0 0 10px; border-left: 2px solid #dce6f2; background: transparent; }
+.c2-verification-source__heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; line-height: 1.7; }
+.c2-verification-source__label { flex-shrink: 0; font-size: 10px; font-weight: 600; color: #607c9e; }
+.c2-verification-source__heading strong { font-size: 11px; font-weight: 500; color: #455c7a; overflow-wrap: anywhere; }
+.c2-verification-source__locator { font-size: 10px; color: #8490a1; line-height: 1.7; }
+.dialog-body .c2-verification-source .c2-verification-source__content { margin: 3px 0 0; font-size: 12px; line-height: 1.75; color: #62738b; white-space: pre-line; overflow-wrap: anywhere; }
+.c2-conflict-highlight { display: flex; align-items: flex-start; gap: 6px; margin: 10px 0 0; padding: 6px 9px; border: 0; border-left: 2px solid #dfb36b; border-radius: 2px; background: #fff7e9; font-size: 11px; line-height: 1.7; color: #97611f; overflow-wrap: anywhere; }
+.c2-conflict-highlight__icon { display: inline-flex; flex: 0 0 14px; margin-top: 2px; color: #b77c29; }
+.c2-conflict-highlight__icon svg { width: 14px; height: 14px; }
+.c2-conflict-highlight strong { font-size: inherit; font-weight: 600; }
+.c2-verification-detail-copy .c2-conflict-highlight h4, .dialog-body .c2-verification-detail-copy .c2-conflict-highlight p { margin: 0; font-size: 11px; line-height: 1.7; color: inherit; }
 .c2-verification-step__body .c2-verification-reply p { margin: 0; color: #4d6585; }
 .c2-verification-detail-section + .c2-verification-detail-section { border-top: 1px solid #dfe7f2; margin-top: 24px; padding-top: 24px; }
 .c2-verification-detail-section > header { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }

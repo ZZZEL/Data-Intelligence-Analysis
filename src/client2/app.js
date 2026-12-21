@@ -294,11 +294,13 @@
 
   function verificationResultMarkdown() {
     var progress = activeVerification().web;
-    if (!progress.choice) return '';
-    if (progress.choice === 'compare') {
-      return '**补充条件情景对比**\n\n- **货源可锁定**：取得有约束力的锁量报价、确认规格与交期后，再以完整履约成本比较原价签约和协商方案。\n- **货源不可锁定**：优先协商交期、规格或分批供货；若签约截止前仍无法保证交付，则转入退出路径。\n\n以上为条件情景，当前货源状态仍未确认。';
-    }
-    return '**按现有证据继续分析**：使用当前报价评估可见损益，保留签约前锁定货源与确认交期的条件。';
+    var source = scenario.verificationConflict.sources.find(function selectedSource(item) { return item.choice === progress.choice; });
+    if (!source) return '';
+    var quantity = new Intl.NumberFormat('zh-CN').format(source.quantity);
+    var implication = source.quantity >= scenario.calculationInputs.quantityTonnes
+      ? '按所选记录，锁定数量覆盖首批需求，继续评估交付安排与完整履约成本。'
+      : '按所选记录，锁定数量尚未覆盖首批需求，优先评估分批交付与其他供货安排。';
+    return '**本次采用的货源依据**：' + source.label + '《' + source.title + '》，已锁定数量按 **' + quantity + ' 吨**分析。\n\n' + implication;
   }
 
   function revisionFocus(value) {
@@ -1160,7 +1162,7 @@
   }
 
   function evidenceContext() {
-    return { sources: activeSources(), version: activeAnalysisVersionNumber(), readOnly: viewingHistoricalVersion() };
+    return { sources: activeSources(), searchResults: (activeCapabilityById('web') || {}).searchResults || [], version: activeAnalysisVersionNumber(), readOnly: viewingHistoricalVersion() };
   }
 
   function processDetails(id) {
@@ -1171,17 +1173,31 @@
     if (id === 'retrieval-web') return { kind: 'search-results', title: 'Web Search', body: renderSearchResults(activeCapabilityById('web'), activeRetrieval().web.completed) };
     if (id === 'verification-knowledge' || id === 'verification-web') {
       var group = id === 'verification-knowledge' ? 'knowledge' : 'web';
-      return { kind: 'verification-results', title: group === 'knowledge' ? '内部数据证据核验' : '网络信息证据核验', body: global.Client2Evidence.renderVerificationGroup(group, evidenceContext(), activeVerification()) };
+      return { kind: 'verification-results', title: '证据核验详情', body: global.Client2Evidence.renderVerificationGroup(group, evidenceContext(), activeVerification()) };
     }
     if (id === 'calculation') return { kind: 'calculation-results', title: '数值计算', body: global.Client2Calculation.renderDetails(calculationContext(), activeCalculation()) };
     return null;
   }
 
-  function openProcessDetails(id) {
+  function openProcessDetails(id, recordId) {
     var details = processDetails(id);
     if (!details) return;
     state.dialog = Object.assign({ processId: id, eyebrow: '' }, details);
     renderDialog();
+    if (!recordId) return;
+    var openedDialog = state.dialog;
+    var openedRunId = state.runId;
+    global.requestAnimationFrame(function locateProcessRecord() {
+      if (state.dialog !== openedDialog || state.runId !== openedRunId) return;
+      var body = dialogRoot.querySelector('.dialog-body');
+      if (!body) return;
+      var record = Array.from(body.querySelectorAll('[data-verification-record]')).find(function match(element) {
+        return element.dataset.verificationRecord === recordId;
+      });
+      if (!record) return;
+      var heading = record.querySelector('header') || record;
+      body.scrollTop = Math.max(0, body.scrollTop + heading.getBoundingClientRect().top - body.getBoundingClientRect().top - 12);
+    });
   }
 
   function refreshProcessDrawer() {
@@ -1237,6 +1253,10 @@
       updateThinkingDisclosure();
       updateReplayButton();
       updateComposer();
+      var conflictRecord = records.find(function needsReview(record) {
+        return record.conflict && record.conflict.text && record.choiceOptions && record.choiceOptions.length;
+      });
+      if (conflictRecord) openProcessDetails('verification-' + group, conflictRecord.id);
       scrollToLatest(true);
       return false;
     }
@@ -1248,7 +1268,7 @@
 
   function setVerificationChoice(choice) {
     if (viewingHistoricalVersion() || state.waitingFor !== 'verification' || state.verification.web.status !== 'waiting') return false;
-    if (!['current', 'compare'].includes(choice)) return false;
+    if (!scenario.verificationConflict.options.some(function match(option) { return option.value === choice; })) return false;
     state.verification.web.choice = choice;
     state.verification.web.reply = global.Client2Evidence.verificationChoiceCopy({ choice: choice });
     state.verification.web.status = 'done';
@@ -2207,7 +2227,7 @@
       return;
     }
     if (state.waitingFor === 'verification' && state.activeSessionId === scenario.id) {
-      showToast('请先选择一种后续分析方式');
+      showToast('请先做出选择');
       var choice = document.querySelector('[data-composer-verification] [data-action="choose-verification"]');
       if (choice) choice.focus();
       return;
@@ -2486,7 +2506,11 @@
     if (!control) return;
     var action = control.dataset.action;
     if (action === 'choose-verification') { answerVerification(control.dataset.choice); return; }
-    if (action === 'inspect-process') { openProcessDetails(control.dataset.processId); return; }
+    if (action === 'inspect-process') {
+      var verificationRecord = event.target.closest('[data-verification-record]');
+      openProcessDetails(control.dataset.processId, verificationRecord && verificationRecord.dataset.verificationRecord);
+      return;
+    }
     if (action === 'toggle-process') { toggleProcess(control); return; }
     if (action === 'open-evidence') { openProcessDetails('retrieval-knowledge'); return; }
     if (action === 'session-menu') { openSessionMenu(control.dataset.sessionId, control); return; }
