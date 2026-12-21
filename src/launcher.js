@@ -3,6 +3,9 @@
 
   var root = document.documentElement;
   var appRoot = document.getElementById("app");
+  if (!window.location.hash || /^#\/?$/.test(window.location.hash)) {
+    window.history.replaceState(null, "", "#/client2/chat/copper-decision");
+  }
   var mode = getMode(window.location.hash);
   var assetVersion = String(Date.now());
 
@@ -14,6 +17,10 @@
     client: {
       styles: ["assets/css/client/app.css?v=20260916-search-dialog-5", "assets/css/client/responsive.css?v=20260916-search-dialog-5"],
       scripts: ["src/client/fixture.js?v=20260916-search-dialog-5", "src/client/app.js?v=20260916-search-dialog-5"]
+    },
+    client2: {
+      styles: ["assets/css/client2/app.css", "assets/css/client2/responsive.css", "assets/css/client2/evidence.css", "assets/css/client2/calculation.css", "assets/css/client2/entry.css", "assets/css/client2/process.css"],
+      scripts: ["src/client2/fixture.js", "src/client2/evidence.js", "src/client2/calculation.js", "assets/vendor/client2/pdf-lib.min.js", "assets/vendor/client2/fontkit.umd.min.js", "src/client2/report-export.js", "src/client2/app.js"]
     },
     ops: {
       styles: [
@@ -53,11 +60,13 @@
   };
 
   function getMode(hash) {
+    if (/^#\/client2(?:\/|$)/.test(hash || "")) return "client2";
     return /^#\/?(?:knowledge|local-documents|enterprise-connections|external-information|models|retrieval-config|retrieval-test|api-access|consumption)(?:[/?]|$)/.test(hash || "") ? "ops" : "client";
   }
 
   function updateModeAttribute(nextMode) {
-    root.dataset.demoMode = nextMode;
+    root.dataset.demoMode = nextMode === "client2" ? "client" : nextMode;
+    root.dataset.clientEntry = nextMode === "client2" ? "2" : "1";
   }
 
   function loadStyle(path) {
@@ -97,9 +106,12 @@
     appRoot.innerHTML = '<main class="boot-error" role="alert"><h1>演示加载失败</h1><p>请通过本地 HTTP 服务打开页面，然后刷新重试。</p><code>' + escapeHtml(message) + "</code></main>";
   }
 
-  function reloadForModeChange() {
+  function reloadForModeChange(event) {
     var nextMode = getMode(window.location.hash);
-    if (nextMode !== mode) window.location.reload();
+    if (nextMode !== mode) {
+      if (event && event.stopImmediatePropagation) event.stopImmediatePropagation();
+      window.location.reload();
+    }
   }
 
   function start() {

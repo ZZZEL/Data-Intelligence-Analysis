@@ -6,6 +6,7 @@
   "scripts": {
     "serve": "python3 serve.py",
     "test": "node tests/project-check.mjs",
+    "test:client2": "node tests/client2/evidence-flow-check.mjs && node tests/client2/streaming-check.mjs",
     "test:client": "node tests/client/static-check.mjs && node tests/client/flow-check.mjs && node tests/client/response-state-check.mjs",
     "test:ops": "node tests/ops/static-check.mjs && node tests/ops/document-folders-check.mjs && node tests/ops/api-access-check.mjs && node tests/ops/closed-loop-check.mjs && node tests/ops/rag-lifecycle-check.mjs"
   }

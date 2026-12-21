@@ -1,0 +1,68 @@
+/* Layout for the independent second entry. */
+.analysis-flow .analysis-flow-entry { margin: 10px 0 11px; max-width: none; }
+.analysis-plan-track { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.analysis-plan-track::before { left: 10%; right: 10%; background: #b9d0ef; }
+.plan-track-marker { color: #2563b9; border-color: #a8c4ec; background: #e9f2ff; }
+.plan-track-title { color: #3566a6; font-weight: 500; }
+.process-plan-section .process-subheading strong { color: #3566a6; }
+.c2-scenario-start { width: calc(100% - 48px); padding: 30px 0; }
+.c2-scenario-start .composer-region { width: 100%; }
+.source-index-item { padding-left: 0; gap: 8px; }
+.source-index-number { flex: 0 0 auto; min-width: 0; text-align: left; }
+.c2-thinking-disclosure { margin: 12px 0 22px; }
+.c2-thinking-disclosure > summary { display: flex; align-items: center; gap: 7px; width: fit-content; color: #7c8593; font-size: 13px; cursor: pointer; list-style: none; }
+.c2-thinking-disclosure > summary::-webkit-details-marker { display: none; }
+.c2-thinking-disclosure > summary svg { transition: transform .15s ease; }
+.c2-thinking-disclosure[open] > summary svg { transform: rotate(90deg); }
+.c2-thinking-disclosure > .thinking-surface { background: transparent; border: 0; border-radius: 0; padding: 8px 0 0; margin: 0; }
+.c2-thinking-disclosure .process-plan-section { background: transparent; border: 0; border-radius: 0; padding: 10px 0; }
+.c2-thinking-disclosure .analysis-flow-entry .execution-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.c2-thinking-disclosure .execution-copy { flex: 0 1 auto; min-width: 0; }
+.c2-thinking-disclosure .execution-call-line { gap: 10px; justify-content: flex-start; }
+.c2-thinking-disclosure .execution-icon { background: transparent; border: 0; border-radius: 0; width: 18px; height: 20px; color: #7b8797; }
+.c2-thinking-disclosure .execution-row.running .execution-icon { background: transparent; border: 0; color: #3974c5; }
+.c2-thinking-disclosure .execution-row.running .execution-icon svg { animation: c2-tool-pulse 1.2s ease-in-out infinite; transform-origin: center; }
+.c2-thinking-disclosure .execution-kind, .c2-thinking-disclosure .execution-state { display: none; }
+.c2-thinking-disclosure .execution-meta strong { font-size: 12px; color: #536174; font-weight: 500; }
+.c2-thinking-disclosure .execution-row.is-inspectable.done:hover { background: transparent; box-shadow: none; }
+.c2-thinking-disclosure .execution-row.is-inspectable.done:hover strong { color: #2563eb; }
+.c2-thinking-disclosure .execution-row.is-inspectable.done:focus-visible, .c2-thinking-disclosure > summary:focus-visible { outline: 2px solid #a9c5f6; outline-offset: 3px; box-shadow: none; }
+.client2-entry-badge { flex-shrink: 0; color: #5271a1; background: #edf3ff; border: 1px solid #dfe9fa; font-size: 10px; font-weight: 500; padding: 2px 7px; border-radius: 5px; white-space: nowrap; }
+.conversation-heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.conversation-heading > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.client2-original-link { color: #748297; text-decoration: none; font-size: 11px; white-space: nowrap; }
+.client2-original-link:hover { color: #2563eb; }
+.topbar-actions { display: flex; align-items: center; gap: 16px; flex-shrink: 0; }
+.client2-evidence-drawer .dialog-header { min-height: 64px; align-items: center; padding: 16px 20px; }
+.client2-evidence-drawer .dialog-body { padding: 22px; background: #f8fafc; }
+.client2-calculation-drawer .dialog-body { background: #fff; }
+.search-result-snippet { white-space: normal; -webkit-line-clamp: unset; max-height: none; }
+.report-drawer__actions .button:disabled { cursor: wait; opacity: .6; }
+.c2-evidence-summary { flex-wrap: wrap; }
+.c2-evidence-summary__intro { flex: 1 1 250px; }
+.c2-evidence-summary__actions { flex: 0 1 auto; max-width: 100%; }
+.client2-source-chunk + .client2-source-chunk { margin-top: 16px; }
+.client2-source-chunk h5 { font-size: 12px; color: #667085; margin: 0 0 8px; }
+.client2-verification-row { display: flex; width: 100%; align-items: center; gap: 9px; text-align: left; background: #f7faff; border: 1px solid #e0e8f5; border-radius: 9px; padding: 12px; margin: 12px 0 20px; color: #5078b1; cursor: pointer; }
+.client2-verification-row > span:first-of-type { flex: 1; min-width: 0; }
+.client2-verification-row strong { display: block; font-size: 12px; color: #364a66; }
+.client2-verification-row small { display: block; font-size: 10px; color: #7a899d; margin-top: 3px; }
+.client2-verification-row > svg { flex-shrink: 0; }
+.client2-pending-label { font-size: 10px; color: #a47628; background: #fff5e4; padding: 2px 6px; border-radius: 4px; white-space: nowrap; }
+@keyframes c2-tool-pulse { 0%, 100% { opacity: .45; transform: scale(.92); } 50% { opacity: 1; transform: scale(1.08); } }
+@media (prefers-reduced-motion: reduce) {
+  .c2-thinking-disclosure .execution-row.running .execution-icon svg { animation: none; }
+}
+@media (max-width: 900px) {
+  .client2-evidence-drawer .dialog-body { padding: 18px; }
+}
+@media (max-width: 600px) {
+  .sidebar { display: none; }
+  .chat-shell { display: block; min-width: 0; }
+  .topbar { padding-inline: 14px; }
+  .topbar-actions { gap: 9px; }
+  .client2-entry-badge { display: none; }
+  .conversation-heading > strong { font-size: 12px; }
+  .thread { padding-inline: 15px; }
+  .main-pane { min-width: 0; }
+}

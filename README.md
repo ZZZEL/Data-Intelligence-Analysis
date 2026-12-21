@@ -24,7 +24,9 @@ npm run serve
 
 | 场景 | 地址 |
 | --- | --- |
-| 用户端首页 | <http://127.0.0.1:8780/> |
+| 默认入口：用户端 2 铜采购案例 | <http://127.0.0.1:8780/> |
+| 用户端 2 铜采购案例直达 | <http://127.0.0.1:8780/#/client2/chat/copper-decision> |
+| 原用户端首页 | <http://127.0.0.1:8780/#/chat/new> |
 | 铜采购案例 | <http://127.0.0.1:8780/#/chat/copper-decision> |
 | 用户端 Agent API | <http://127.0.0.1:8780/#/agent-api> |
 | 运营端知识库 | <http://127.0.0.1:8780/#/knowledge> |
@@ -34,7 +36,13 @@ npm run serve
 
 `index.html` 是唯一页面入口。`src/launcher.js` 根据 Hash 路由判断当前模式，并按依赖顺序加载用户端或运营端的样式和脚本。
 
-用户端常用路由：
+用户端 2 常用路由：
+
+- `#/client2/chat/new`
+- `#/client2/chat/copper-decision`（默认首页）
+- `#/client2/agent-api`
+
+原用户端常用路由：
 
 - `#/chat/new`
 - `#/chat/copper-decision`
@@ -62,15 +70,18 @@ demo/
 │   ├── css/
 │   │   ├── tokens.css          # 共用设计令牌
 │   │   ├── client/             # 用户端样式
+│   │   ├── client2/            # 用户端 2 样式
 │   │   └── ops/                # 运营端样式
 │   ├── documents/supply-chain/ # 供应链示例文件
 │   └── vendor/                 # Lucide、ECharts 及许可证
 ├── src/
 │   ├── launcher.js             # 模式识别和资源加载
 │   ├── client/                 # 用户端 Fixture 与交互逻辑
+│   ├── client2/                # 用户端 2、证据核验、计算与报告导出
 │   └── ops/                    # 运营端状态、动作、页面和 UI 模块
 └── tests/
     ├── client/                 # 用户端静态、流程和响应状态检查
+    ├── client2/                # 用户端 2 证据、统一入口与输出检查
     └── ops/                    # 运营端闭环、目录和 RAG 生命周期检查
 ```
 
@@ -94,6 +105,12 @@ npm run test:client
 
 ```bash
 npm run test:ops
+```
+
+只检查用户端 2：
+
+```bash
+npm run test:client2
 ```
 
 检查内容包括：
@@ -123,3 +140,11 @@ npm run test:ops
 - 新增页面或资源时，先更新 `src/launcher.js` 中对应模式的清单，再补充相应检查。
 - 不把截图、对比 HTML、一次性审计记录和本地 Playwright 输出放回运行目录。
 - 保留供应商库许可证：`assets/vendor/LICENSE.lucide.txt` 和 `assets/vendor/LICENSE.echarts.txt`。
+
+## 用户端 2
+
+通过统一入口 `index.html` 访问，默认首页进入 `#/client2/chat/copper-decision`。原用户端 `#/chat/*` 与运营端路由保持不变。第二版脚本和样式分别位于 `src/client2/` 与 `assets/css/client2/`，报告导出依赖位于 `assets/vendor/client2/`；这些目录均需随站点保留。
+
+第二版在铜采购案例中增加资料检索匹配度、证据核验详情，以及预览/导出报告中的引用片段。报告下载在浏览器内生成 PDF，引用链接保留。
+
+研发说明：证据与分数来自本地固定数据；前台按完整产品流程展示。案例决策基准日统一为 2023-12-05，报告引用使用当前分析版本的来源。不要将单条匹配度混用为整体 Precision 或答案正确率。

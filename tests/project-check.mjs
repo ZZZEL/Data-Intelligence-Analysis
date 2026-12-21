@@ -13,6 +13,8 @@ const checks = [
   ['用户端静态检查', ['tests/client/static-check.mjs']],
   ['用户端流程检查', ['tests/client/flow-check.mjs']],
   ['用户端响应状态检查', ['tests/client/response-state-check.mjs']],
+  ['用户端 2 证据与入口检查', ['tests/client2/evidence-flow-check.mjs']],
+  ['用户端 2 快速输出检查', ['tests/client2/streaming-check.mjs']],
   ['运营端静态检查', ['tests/ops/static-check.mjs']],
   ['运营端文档目录检查', ['tests/ops/document-folders-check.mjs']],
   ['运营端检索 API 检查', ['tests/ops/api-access-check.mjs']],
