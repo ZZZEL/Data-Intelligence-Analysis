@@ -1279,6 +1279,8 @@
 
   function answerVerification(choice) {
     if (!setVerificationChoice(choice)) return;
+    state.dialog = null;
+    renderDialog();
     state.runId += 1;
     state.replaying = true;
     state.composerDraft = '';
