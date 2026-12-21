@@ -9,12 +9,14 @@ const projectRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const checks = [
   ['用户端 Fixture 语法', ['--check', 'src/client/fixture.js']],
   ['用户端应用语法', ['--check', 'src/client/app.js']],
+  ['用户端证据核验语法', ['--check', 'src/client/evidence.js']],
+  ['用户端数值计算语法', ['--check', 'src/client/calculation.js']],
+  ['用户端报告导出语法', ['--check', 'src/client/report-export.js']],
   ['统一启动器语法', ['--check', 'src/launcher.js']],
   ['用户端静态检查', ['tests/client/static-check.mjs']],
-  ['用户端流程检查', ['tests/client/flow-check.mjs']],
-  ['用户端响应状态检查', ['tests/client/response-state-check.mjs']],
-  ['用户端 2 证据与入口检查', ['tests/client2/evidence-flow-check.mjs']],
-  ['用户端 2 快速输出检查', ['tests/client2/streaming-check.mjs']],
+  ['用户端通用界面检查', ['tests/client/interface-check.mjs']],
+  ['用户端证据与入口检查', ['tests/client/evidence-flow-check.mjs']],
+  ['用户端流式输出检查', ['tests/client/streaming-check.mjs']],
   ['运营端静态检查', ['tests/ops/static-check.mjs']],
   ['运营端文档目录检查', ['tests/ops/document-folders-check.mjs']],
   ['运营端检索 API 检查', ['tests/ops/api-access-check.mjs']],
@@ -42,6 +44,7 @@ const opsApp = readFileSync(resolve(projectRoot, 'src/ops/app.js'), 'utf8');
 assert.match(launcher, /src\/launcher\.js/);
 assert.match(manifest, /client:\s*\{/);
 assert.match(manifest, /ops:\s*\{/);
+assert.doesNotMatch(manifest, /client2:\s*\{|(?:src|assets\/css|assets\/vendor)\/client2\//, '统一入口只应加载正式用户端资源');
 assert.match(userApp, /href="#\/knowledge"/);
 assert.match(opsApp, /href="#\/chat\/copper-decision"/);
 const appLinks = userApp + opsApp;

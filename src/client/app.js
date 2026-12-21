@@ -21,13 +21,19 @@
     activeSessionId: homeSession.id,
     agentApiAccess: JSON.parse(JSON.stringify(DATA.agentApiAccess || { clients: [] })),
     stage: scenario.result.stage,
+    scenarioStarted: false,
+    scenarioQuestion: scenario.originalQuestion,
+    scenarioFiles: copyData(scenario.attachments),
     replaying: false,
     replayTimer: null,
     replayResolve: null,
-    streamFrame: null,
-    streamResolve: null,
+    streamTasks: new Set(),
     runId: 0,
     waitingFor: null,
+    verification: createVerificationState(true),
+    calculation: createCalculationState(),
+    retrieval: createRetrievalState(),
+    processExpanded: {},
     composerDraft: '',
     webSearchEnabled: false,
     deepThinkingEnabled: false,
@@ -249,6 +255,55 @@
     return value == null ? value : JSON.parse(JSON.stringify(value));
   }
 
+  function createVerificationState(checkpoint) {
+    return {
+      knowledge: { status: checkpoint ? 'done' : 'pending', completed: checkpoint ? 2 : 0 },
+      web: { status: checkpoint ? 'waiting' : 'pending', completed: checkpoint ? 2 : 0, choice: null, reply: '' }
+    };
+  }
+
+  function activeVerification() {
+    var snapshot = selectedVersionSnapshot();
+    return snapshot && snapshot.verification || state.verification;
+  }
+
+  function createCalculationState(complete) {
+    return { status: complete ? 'done' : 'pending', completed: complete ? 3 : 0 };
+  }
+
+  function createRetrievalState(complete) {
+    return {
+      knowledge: { status: complete ? 'done' : 'pending', completed: complete ? 6 : 0 },
+      web: { status: complete ? 'done' : 'pending', completed: complete ? 4 : 0 }
+    };
+  }
+
+  function activeRetrieval() {
+    var snapshot = selectedVersionSnapshot();
+    return snapshot ? snapshot.retrieval || createRetrievalState(true) : state.retrieval;
+  }
+
+  function activeCalculation() {
+    var snapshot = selectedVersionSnapshot();
+    return snapshot ? snapshot.calculation || createCalculationState(true) : state.calculation;
+  }
+
+  function calculationContext() {
+    var snapshot = selectedVersionSnapshot();
+    return { inputs: snapshot && snapshot.calculationInputs || scenario.calculationInputs, sources: activeSources() };
+  }
+
+  function verificationResultMarkdown() {
+    var progress = activeVerification().web;
+    var source = scenario.verificationConflict.sources.find(function selectedSource(item) { return item.choice === progress.choice; });
+    if (!source) return '';
+    var quantity = new Intl.NumberFormat('zh-CN').format(source.quantity);
+    var implication = source.quantity >= scenario.calculationInputs.quantityTonnes
+      ? '按所选记录，锁定数量覆盖首批需求，继续评估交付安排与完整履约成本。'
+      : '按所选记录，锁定数量尚未覆盖首批需求，优先评估分批交付与其他供货安排。';
+    return '**本次采用的货源依据**：' + source.label + '《' + source.title + '》，已锁定数量按 **' + quantity + ' 吨**分析。\n\n' + implication;
+  }
+
   function revisionFocus(value) {
     var compact = String(value || '').replace(/\s+/g, ' ').trim();
     return compact.length > 42 ? compact.slice(0, 42) + '…' : compact;
@@ -258,7 +313,7 @@
     var outcome = copyData(scenario.revisionOutcome);
     if (!outcome) return outcome;
     outcome.result.documents = [
-      { id: 'report', name: '铜采购签约决策分析报告_v' + versionNumber + '.pdf', size: '1.9 MB', icon: 'file-text' }
+      { id: 'report', name: '铜采购签约决策分析报告_v' + versionNumber + '.pdf', size: 'PDF · 含引用片段', icon: 'file-text' }
     ];
     if (versionNumber <= 2) return outcome;
     var focus = revisionFocus(value) || '最新补充的分析边界';
@@ -361,7 +416,7 @@
   }
 
   function activeSources() {
-    return activeResult().sources || [];
+    return global.Client2Evidence.normalizeSources(activeResult().sources || []);
   }
 
   function sourceById(sourceId) {
@@ -392,6 +447,10 @@
       continuationThoughtSegments: scenario.continuationThoughtSegments.map(function captureContinuationThought(content, index) {
         return thoughtSource(thoughtKey('continuation', index)) || content;
       }),
+      verification: copyData(activeVerification()),
+      calculation: copyData(activeCalculation()),
+      retrieval: copyData(activeRetrieval()),
+      calculationInputs: copyData(calculationContext().inputs),
       result: copyData(activeResult())
     };
   }
@@ -407,10 +466,10 @@
   function renderPlanTrack(complete, visible) {
     var planItems = activePlan();
     return '<div class="process-section process-plan-section" data-plan-panel ' + (visible ? '' : 'hidden') + '>' +
-      '<div class="process-subheading"><strong>分析路径</strong><span data-plan-summary>' + (complete ? planItems.length + ' / ' + planItems.length + ' 已完成' : '等待开始') + '</span></div>' +
+      '<div class="process-subheading"><strong>分析路径</strong></div>' +
       '<ol class="analysis-plan-track" aria-label="分析路径">' + planItems.map(function planItem(item) {
-        return '<li class="plan-track-item ' + (complete ? 'done' : 'pending') + '" data-plan-step="' + item.id + '" title="' + escapeHtml(item.detail) + '">' +
-          '<span class="plan-track-marker"><span data-plan-number>' + item.id + '</span><span data-plan-check>' + icon('check', 11) + '</span></span>' +
+        return '<li class="plan-track-item" data-plan-step="' + item.id + '" title="' + escapeHtml(item.detail) + '">' +
+          '<span class="plan-track-marker">' + item.id + '</span>' +
           '<span class="plan-track-title">' + escapeHtml(item.title) + '</span>' +
         '</li>';
       }).join('') + '</ol>' +
@@ -556,18 +615,55 @@
   }
 
   function renderExecutionRow(item, group, complete) {
-    var opensSearchResults = item.id === 'web';
-    var element = opensSearchResults ? 'button' : 'div';
-    var attributes = opensSearchResults
-      ? ' type="button" data-action="open-search-results" aria-label="查看 Web Search 的全部检索结果" ' + (complete ? '' : 'disabled ')
-      : ' tabindex="-1" ';
-    return '<' + element + ' class="execution-row ' + (opensSearchResults ? 'is-inspectable ' : '') + (complete ? 'done' : 'pending') + '" data-execution-group="' + group + '" data-execution-id="' + escapeHtml(item.id) + '"' + attributes + (complete ? '' : 'hidden') + '>' +
-      '<span class="execution-icon">' + icon(item.icon || 'sparkles', 16) + '</span>' +
-      '<div class="execution-copy">' +
-        '<div class="execution-call-line"><div class="execution-meta"><strong>' + escapeHtml(item.runName) + '</strong><span class="execution-kind">' + escapeHtml(item.runType) + '</span></div>' +
-        '<span class="execution-row-end"><span class="execution-state"><span class="execution-state-dot"></span><span data-execution-state-copy>' + (complete ? '已完成' : '待执行') + '</span></span>' + (opensSearchResults ? '<span class="execution-open-indicator" aria-hidden="true">' + icon('chevron-right', 14) + '</span>' : '') + '</span></div>' +
-      '</div>' +
-    '</' + element + '>';
+    if (item.id === 'calculation') return renderCalculationRow();
+    if (!['knowledge', 'web'].includes(item.id)) return '';
+    var progress = activeRetrieval()[item.id];
+    return renderProcessUnit('retrieval-' + item.id, item.runName || (item.id === 'web' ? 'Web Search' : '内部知识检索'), item.icon || (item.id === 'web' ? 'globe-2' : 'database'), progress.status, renderRetrievalItems(item.id, progress));
+  }
+
+  function renderProcessUnit(id, title, iconName, status, body) {
+    var expanded = Object.prototype.hasOwnProperty.call(state.processExpanded, id) ? state.processExpanded[id] : status === 'running' || status === 'waiting';
+    var contentId = 'c2-process-content-' + id;
+    return '<div class="c2-process-unit" data-process-unit="' + id + '" data-status="' + status + '" ' + (status === 'pending' ? 'hidden' : '') + '><div class="c2-process-header"><button type="button" class="c2-process-open" data-action="inspect-process" data-process-id="' + id + '" aria-label="查看' + escapeHtml(title) + '详情"><span class="c2-process-icon">' + icon(iconName, 17) + '</span><strong>' + escapeHtml(title) + '</strong></button><button type="button" class="c2-process-toggle" data-action="toggle-process" data-process-id="' + id + '" aria-label="展开或收起' + escapeHtml(title) + '明细" aria-expanded="' + String(expanded) + '" aria-controls="' + contentId + '">' + icon('chevron-right', 14) + '</button></div><div class="c2-process-content" id="' + contentId + '" role="button" tabindex="0" data-action="inspect-process" data-process-id="' + id + '" aria-label="查看' + escapeHtml(title) + '详情" ' + (expanded ? '' : 'hidden') + '>' + body + '</div></div>';
+  }
+
+  function toggleProcess(control) {
+    var id = control.dataset.processId;
+    var unit = document.querySelector('[data-process-unit="' + id + '"]');
+    if (!unit) return;
+    var content = unit.querySelector('.c2-process-content');
+    var expanded = content.hidden;
+    content.hidden = !expanded;
+    state.processExpanded[id] = expanded;
+    unit.querySelector('.c2-process-toggle').setAttribute('aria-expanded', String(expanded));
+  }
+
+  function retrievalItems(group) {
+    if (group === 'knowledge') return global.Client2Evidence.evidenceItems(evidenceContext()).map(function map(item) {
+      return { title: item.source.title + ' · ' + item.chunk.locator, text: item.chunk.text };
+    });
+    var item = activeCapabilityById('web');
+    return (item && item.searchResults || []).map(function map(result) { return { title: result.title || result.url, text: result.snippet }; });
+  }
+
+  function renderRetrievalItems(group, progress) {
+    var items = retrievalItems(group);
+    var count = progress.completed + (progress.status === 'running' ? 1 : 0);
+    return '<div class="c2-process-lines">' + items.slice(0, count).map(function row(item, index) {
+      var number = String(index + 1).padStart(2, '0');
+      return '<div class="c2-process-item"' + (index < progress.completed ? '' : ' aria-busy="true"') + '><span class="c2-process-item-number">' + number + '</span><strong title="' + escapeHtml(item.title) + '">' + escapeHtml(item.title) + '</strong></div>';
+    }).join('') + '</div>';
+  }
+
+  function renderVerificationRow(group) {
+    var progress = activeVerification()[group];
+    var title = progress.status === 'running' ? '证据核验中' : progress.status === 'waiting' ? '证据核验' : '证据核验完成';
+    return '<section class="c2-verification-host" data-verification-step="' + group + '">' + renderProcessUnit('verification-' + group, title, 'shield-check', progress.status, '<div class="c2-verification-step__body">' + global.Client2Evidence.renderVerificationItems(group, evidenceContext(), progress) + '</div>') + '</section>';
+  }
+
+  function renderCalculationRow() {
+    var progress = activeCalculation();
+    return '<section class="c2-calculation-host" data-calculation-step>' + renderProcessUnit('calculation', progress.status === 'running' ? '数值计算中' : '数值计算完成', 'calculator', progress.status, '<div class="c2-calculation-step__body">' + global.Client2Calculation.renderItems(calculationContext(), progress) + '</div>') + '</section>';
   }
 
   function renderAnalysisFlow(items, options) {
@@ -575,16 +671,22 @@
     var complete = Boolean(settings.complete);
     var group = settings.group;
     var thoughtSegments = settings.thoughtSegments || [];
-    var opening = settings.showPlan ? renderThoughtSegment(group, thoughtSegments[0], 0, complete) : '';
-    var prelude = settings.showPlan ? renderThoughtSegment(group, thoughtSegments[1], 1, complete) : '';
+    var checkpoint = !state.replaying && state.stage > 0;
+    var opening = settings.showPlan ? renderThoughtSegment(group, thoughtSegments[0], 0, complete || checkpoint) : '';
+    var prelude = settings.showPlan ? renderThoughtSegment(group, thoughtSegments[1], 1, complete || checkpoint) : '';
     var entries = items.map(function analysisEntry(item, index) {
       var segmentIndex = index + (settings.showPlan ? 2 : 0);
-      return '<div class="analysis-flow-entry" data-flow-entry="' + escapeHtml(group) + '-' + escapeHtml(item.id) + '">' + renderExecutionRow(item, group, complete) + '</div>' +
-        renderThoughtSegment(group, thoughtSegments[segmentIndex], segmentIndex, complete);
+      var itemComplete = complete || checkpoint && state.stage >= item.stage;
+      var verify = item.id === 'knowledge' || item.id === 'web';
+      var calculation = item.id === 'calculation';
+      var thoughtComplete = itemComplete && (!verify || activeVerification()[item.id].status === 'done') && (!calculation || activeCalculation().status === 'done');
+      return '<div class="analysis-flow-entry" data-flow-entry="' + escapeHtml(group) + '-' + escapeHtml(item.id) + '">' + (calculation ? renderCalculationRow() : renderExecutionRow(item, group, itemComplete)) + '</div>' +
+        (verify ? renderVerificationRow(item.id) : '') +
+        renderThoughtSegment(group, thoughtSegments[segmentIndex], segmentIndex, thoughtComplete);
     }).join('');
     return '<section class="analysis-process analysis-process--' + group + ' ' + (settings.visible ? 'is-visible' : '') + '" data-process-panel="' + group + '" aria-label="分析过程" ' + (settings.visible ? '' : 'hidden') + '>' +
       opening +
-      (settings.showPlan ? renderPlanTrack(complete, complete) : '') +
+      (settings.showPlan ? renderPlanTrack(complete, complete || checkpoint) : '') +
       prelude +
       '<div class="analysis-flow">' + entries + '</div>' +
     '</section>';
@@ -592,7 +694,7 @@
 
   function resultSummaryMarkdown() {
     var result = activeResult();
-    return result.conclusion + '\n\n' + result.summary.join('\n\n');
+    return [result.conclusion, result.summary.join('\n\n'), verificationResultMarkdown()].filter(Boolean).join('\n\n');
   }
 
   function resultMetricsMarkdown() {
@@ -626,7 +728,7 @@
     var result = activeResult();
     return [
       '## 一、报告摘要',
-      '**' + result.conclusion + '**\n\n' + result.summary.join('\n\n'),
+      '**' + result.conclusion + '**\n\n' + [result.summary.join('\n\n'), verificationResultMarkdown()].filter(Boolean).join('\n\n'),
       '## 二、核心前提与数据校准\n\n' + markdownList(result.premises, true),
       '## 三、当前损益\n\n' + resultMetricsMarkdown().replace('### 当前损益\n\n', ''),
       '## 四、三种方案详细对比\n\n' + resultPathsMarkdown().replace('### 三种方案详细对比\n\n', ''),
@@ -637,16 +739,7 @@
   }
 
   function renderReportReferences() {
-    var sources = activeSources();
-    if (!sources.length) return '';
-    return '<section class="report-reference-list" aria-labelledby="report-reference-title"><h2 id="report-reference-title">八、参考依据</h2><ol>' + sources.map(function reportReference(source, index) {
-      var number = index + 1;
-      var url = safeReferenceUrl(source.url);
-      var title = url
-        ? '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(source.title) + icon('external-link', 13) + '</a>'
-        : '<strong>' + escapeHtml(source.title) + '</strong>';
-      return '<li id="report-reference-' + number + '" tabindex="-1"><span class="report-reference-number">[' + number + ']</span><div class="report-reference-copy">' + title + '</div></li>';
-    }).join('') + '</ol></section>';
+    return global.Client2Evidence.renderReportReferences(activeSources());
   }
 
   function renderSessionGroup(sessions, title, pinned) {
@@ -838,8 +931,8 @@
     var session = activeSession();
     var isScenario = session.id === scenario.id;
     var replayButton = '';
-    if (isScenario) {
-      var replayCopy = state.waitingFor ? '等待调整' : state.replaying ? (state.thoughtRevision ? '重新分析中' : '演示进行中') : '重新演示';
+    if (isScenario && state.scenarioStarted) {
+      var replayCopy = state.replaying ? (state.thoughtRevision ? '重新分析中' : '演示进行中') : '重新演示';
       replayButton = '<button class="text-button" type="button" data-action="replay-demo" ' + (state.replaying ? 'disabled' : '') + '>' + icon('refresh-cw', 16) + '<span data-replay-copy>' + replayCopy + '</span></button>';
     }
     return '<header class="topbar"><div class="conversation-heading"><strong>' + escapeHtml(session.title) + '</strong></div>' + (replayButton ? '<div class="topbar-actions">' + replayButton + '</div>' : '') + '</header>';
@@ -1032,7 +1125,7 @@
   }
 
   function renderUserQuestion() {
-    return '<article class="message user-message initial-user-message" aria-label="用户消息"><div class="user-bubble"><p>' + escapeHtml(scenario.originalQuestion) + '</p><div class="attachment-grid">' + scenario.attachments.map(renderAttachment).join('') + '</div></div></article>';
+    return '<article class="message user-message initial-user-message" aria-label="用户消息"><div class="user-bubble"><p>' + escapeHtml(state.scenarioQuestion) + '</p><div class="attachment-grid">' + state.scenarioFiles.map(renderAttachment).join('') + '</div></div></article>';
   }
 
   function renderStreamStatus(kind, text) {
@@ -1040,6 +1133,7 @@
   }
 
   function analysisLabelCopy(initialComplete, finalComplete) {
+    if (state.waitingFor === 'verification' && !viewingHistoricalVersion()) return '等待你的回复';
     if (finalComplete) return '已完成';
     if (initialComplete) return state.thoughtRevision ? '正在重新生成' : '正文生成中';
     return state.replaying ? (state.thoughtRevision ? '重新分析中' : '深度分析中') : '分析过程';
@@ -1068,26 +1162,219 @@
     return '<div class="assistant-response-heading"><div class="assistant-label">数据智能分析 <span data-primary-label-status>' + escapeHtml(label) + '</span></div></div>';
   }
 
+  function evidenceContext() {
+    return { sources: activeSources(), searchResults: (activeCapabilityById('web') || {}).searchResults || [], version: activeAnalysisVersionNumber(), readOnly: viewingHistoricalVersion() };
+  }
+
+  function processDetails(id) {
+    if (id === 'retrieval-knowledge') {
+      var knowledge = activeRetrieval().knowledge;
+      return { kind: 'evidence-results', title: '内部知识检索', body: global.Client2Evidence.renderRetrieval(evidenceContext(), knowledge.completed) };
+    }
+    if (id === 'retrieval-web') return { kind: 'search-results', title: 'Web Search', body: renderSearchResults(activeCapabilityById('web'), activeRetrieval().web.completed) };
+    if (id === 'verification-knowledge' || id === 'verification-web') {
+      var group = id === 'verification-knowledge' ? 'knowledge' : 'web';
+      return { kind: 'verification-results', title: '证据核验详情', body: global.Client2Evidence.renderVerificationGroup(group, evidenceContext(), activeVerification()) };
+    }
+    if (id === 'calculation') return { kind: 'calculation-results', title: '数值计算', body: global.Client2Calculation.renderDetails(calculationContext(), activeCalculation()) };
+    return null;
+  }
+
+  function openProcessDetails(id, recordId) {
+    var details = processDetails(id);
+    if (!details) return;
+    state.dialog = Object.assign({ processId: id, eyebrow: '' }, details);
+    renderDialog();
+    if (!recordId) return;
+    var openedDialog = state.dialog;
+    var openedRunId = state.runId;
+    global.requestAnimationFrame(function locateProcessRecord() {
+      if (state.dialog !== openedDialog || state.runId !== openedRunId) return;
+      var body = dialogRoot.querySelector('.dialog-body');
+      if (!body) return;
+      var record = Array.from(body.querySelectorAll('[data-verification-record]')).find(function match(element) {
+        return element.dataset.verificationRecord === recordId;
+      });
+      if (!record) return;
+      var heading = record.querySelector('header') || record;
+      body.scrollTop = Math.max(0, body.scrollTop + heading.getBoundingClientRect().top - body.getBoundingClientRect().top - 12);
+    });
+  }
+
+  function refreshProcessDrawer() {
+    if (!state.dialog || !state.dialog.processId) return;
+    var details = processDetails(state.dialog.processId);
+    if (!details) return;
+    state.dialog.body = details.body;
+    var body = dialogRoot.querySelector('.dialog-body');
+    if (body) { body.innerHTML = details.body; hydrateIcons(body); }
+  }
+
+  function refreshRetrieval(group) {
+    var unit = document.querySelector('[data-process-unit="retrieval-' + group + '"]');
+    if (unit) {
+      unit.outerHTML = renderExecutionRow(activeCapabilityById(group), 'primary', false);
+      hydrateIcons(document.querySelector('[data-process-unit="retrieval-' + group + '"]'));
+    }
+    refreshProcessDrawer();
+  }
+
+  function refreshVerification() {
+    ['knowledge', 'web'].forEach(function refresh(group) {
+      var slot = document.querySelector('[data-verification-step="' + group + '"]');
+      if (!slot) return;
+      slot.outerHTML = renderVerificationRow(group);
+      hydrateIcons(document.querySelector('[data-verification-step="' + group + '"]'));
+    });
+    refreshProcessDrawer();
+  }
+
+  async function runVerificationGroup(group, runId) {
+    if (!['knowledge', 'web'].includes(group)) return true;
+    if (runId !== state.runId) return false;
+    var progress = state.verification[group];
+    progress.status = 'running';
+    progress.completed = 0;
+    state.processExpanded['verification-' + group] = true;
+    var records = global.Client2Evidence.verificationRecords(evidenceContext()).filter(function match(item) { return item.group === group; });
+    refreshVerification();
+    scrollToLatest(false);
+    for (var index = 0; index < records.length; index += 1) {
+      if (!await pauseReplay(950, runId)) return false;
+      progress.completed = index + 1;
+      refreshVerification();
+      scrollToLatest(false);
+    }
+    if (group === 'web') {
+      progress.status = 'waiting';
+      state.waitingFor = 'verification';
+      state.replaying = false;
+      refreshVerification();
+      updateAssistantLabel('primary', '等待你的回复');
+      updateThinkingDisclosure();
+      updateReplayButton();
+      updateComposer();
+      var conflictRecord = records.find(function needsReview(record) {
+        return record.conflict && record.conflict.text && record.choiceOptions && record.choiceOptions.length;
+      });
+      if (conflictRecord) openProcessDetails('verification-' + group, conflictRecord.id);
+      scrollToLatest(true);
+      return false;
+    }
+    progress.status = 'done';
+    state.processExpanded['verification-' + group] = false;
+    refreshVerification();
+    return true;
+  }
+
+  function setVerificationChoice(choice) {
+    if (viewingHistoricalVersion() || state.waitingFor !== 'verification' || state.verification.web.status !== 'waiting') return false;
+    if (!scenario.verificationConflict.options.some(function match(option) { return option.value === choice; })) return false;
+    state.verification.web.choice = choice;
+    state.verification.web.reply = global.Client2Evidence.verificationChoiceCopy({ choice: choice });
+    state.verification.web.status = 'done';
+    state.processExpanded['verification-web'] = false;
+    state.waitingFor = null;
+    return true;
+  }
+
+  function answerVerification(choice) {
+    if (!setVerificationChoice(choice)) return;
+    state.dialog = null;
+    renderDialog();
+    state.runId += 1;
+    state.replaying = true;
+    state.composerDraft = '';
+    var input = document.getElementById('composer-input');
+    if (input) input.value = '';
+    refreshVerification();
+    updateComposer();
+    updateReplayButton();
+    updateAssistantLabel('primary', '继续分析中');
+    updateThinkingDisclosure();
+    runAfterVerification(state.runId);
+  }
+
+  async function runAfterVerification(runId) {
+    var items = activeCapabilities();
+    var webIndex = items.findIndex(function web(item) { return item.id === 'web'; });
+    if (webIndex < 0) return;
+    if (!await revealThoughtSegment('primary', webIndex + 2, runId)) return;
+    for (var index = webIndex + 1; index < items.length; index += 1) {
+      var item = items[index];
+      state.stage = item.stage;
+      if (!await runExecutionItem('primary', item, runId)) return;
+      if (!await revealThoughtSegment('primary', index + 2, runId)) return;
+    }
+    state.stage = scenario.interaction.stage;
+    paintEditableThoughtSegments();
+    paintAnalysisDirectionGuide();
+    await runContinuationReplay(runId);
+  }
+
+  function refreshCalculation() {
+    var slot = document.querySelector('[data-calculation-step]');
+    if (slot) {
+      slot.outerHTML = renderCalculationRow();
+      hydrateIcons(document.querySelector('[data-calculation-step]'));
+    }
+    refreshProcessDrawer();
+  }
+
+  async function runCalculation(runId) {
+    if (runId !== state.runId) return false;
+    var progress = state.calculation;
+    progress.status = 'running';
+    progress.completed = 0;
+    state.processExpanded.calculation = true;
+    var records = global.Client2Calculation.records(calculationContext());
+    refreshCalculation();
+    scrollToLatest(false);
+    for (var index = 0; index < records.length; index += 1) {
+      if (!await pauseReplay(1100, runId)) return false;
+      progress.completed = index + 1;
+      refreshCalculation();
+      scrollToLatest(false);
+    }
+    progress.status = 'done';
+    state.processExpanded.calculation = false;
+    refreshCalculation();
+    return true;
+  }
+
   function renderAnalysisMessage() {
     var initialComplete = state.stage >= scenario.interaction.stage;
     var finalComplete = state.stage >= scenario.result.stage;
     var label = analysisLabelCopy(initialComplete, finalComplete);
     var sourceSlot = '<div data-source-index-slot ' + (finalComplete ? '' : 'hidden') + '>' + renderSourceIndex() + '</div>';
     var reportSlot = '<div data-report-slot ' + (finalComplete ? '' : 'hidden') + '>' + renderDocuments() + '</div>';
-    return '<article class="message assistant-message research-run-message" aria-label="数据智能分析回复"><span class="avatar assistant">' + icon('sparkles', 17) + '</span><div class="assistant-content">' + renderAnalysisHeading(label) + '<div class="thinking-surface">' + renderStreamStatus('primary', '') + renderAnalysisFlow(activeCapabilities(), {
+    return '<article class="message assistant-message research-run-message" aria-label="数据智能分析回复"><span class="avatar assistant">' + icon('sparkles', 17) + '</span><div class="assistant-content">' + renderAnalysisHeading(label) + '<details class="c2-thinking-disclosure" ' + (finalComplete ? '' : 'open') + '><summary><span data-thinking-label>' + thinkingDisclosureLabel() + '</span>' + icon('chevron-right', 15) + '</summary><div class="thinking-surface">' + renderStreamStatus('primary', '') + renderAnalysisFlow(activeCapabilities(), {
       group: 'primary',
       thoughtSegments: scenario.analysisRun.thoughtSegments,
       showPlan: true,
-      visible: initialComplete,
+      visible: state.stage > 0,
       complete: initialComplete,
       busy: state.replaying
-    }) + '</div>' + renderAnswerBody('result', finalComplete ? renderMarkdown(resultMarkdown()) : '', finalComplete, sourceSlot + reportSlot) + '</div></article>';
+    }) + '</div></details>' + renderAnswerBody('result', finalComplete ? renderMarkdown(resultMarkdown()) : '', finalComplete, sourceSlot + reportSlot) + '</div></article>';
+  }
+
+  function thinkingDisclosureLabel() {
+    if (state.stage >= scenario.interaction.stage || viewingHistoricalVersion()) return '思考过程';
+    return state.waitingFor === 'verification' ? '思考过程 · 等待选择' : '正在分析';
+  }
+
+  function updateThinkingDisclosure(collapse) {
+    var disclosure = document.querySelector('.c2-thinking-disclosure');
+    if (!disclosure) return;
+    var label = disclosure.querySelector('[data-thinking-label]');
+    if (label) label.textContent = thinkingDisclosureLabel();
+    if (collapse && !state.thoughtEditorOpen) disclosure.open = false;
   }
 
   function sourceKindMeta(source) {
     if (source.kind === 'rag') return { label: '内部数据', icon: 'database' };
     if (source.kind === 'web') return { label: '联网搜索', icon: 'globe-2' };
-    return { label: '上传文件', icon: String(source.title || '').endsWith('.xlsx') ? 'sheet' : 'file-text' };
+    return { label: '内部数据', icon: String(source.title || '').endsWith('.xlsx') ? 'sheet' : 'file-text' };
   }
 
   function renderSourceIndex() {
@@ -1119,6 +1406,7 @@
   }
 
   function renderScenarioThread() {
+    if (!state.scenarioStarted) return '';
     return '<div class="thread">' + renderUserQuestion() + renderAnalysisMessage() + renderCustomMessages() + '</div>';
   }
 
@@ -1175,9 +1463,15 @@
     return '<button class="composer-tool-control composer-upload-button' + (count ? ' has-value' : '') + '" type="button" data-action="attach-file" aria-label="' + label + '" title="' + label + '">' + icon('paperclip', 17) + (count ? '<span class="composer-upload-count" aria-hidden="true">' + count + '</span>' : '') + '</button>';
   }
 
+  function renderComposerVerification() {
+    var visible = state.activeSessionId === scenario.id && state.scenarioStarted && !viewingHistoricalVersion() && state.waitingFor === 'verification';
+    var content = visible ? global.Client2Evidence.renderVerificationPrompt(state.verification.web) : '';
+    return '<aside class="c2-verification-prompt" data-composer-verification role="group" aria-labelledby="c2-verification-prompt-title" ' + (content ? '' : 'hidden') + '>' + content + '</aside>';
+  }
+
   function renderComposer() {
     var waiting = Boolean(state.waitingFor);
-    return '<footer class="composer-region composer-shell ' + (waiting ? 'awaiting-input' : '') + '">' + renderAnalysisDirectionGuide() + '<div id="pending-attachments" class="pending-attachments" ' + (state.pendingFiles.length ? '' : 'hidden') + '>' + renderPendingFileItems() + '</div><div class="composer"><input id="file-input" type="file" multiple hidden accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.md,.json,.png,.jpg,.jpeg" /><div class="composer-input-row"><textarea id="composer-input" rows="1" maxlength="3000" aria-label="输入问题或补充信息；Enter 发送，Shift 加 Enter 换行" placeholder="输入问题，或继续补充信息">' + escapeHtml(state.composerDraft) + '</textarea></div><div class="composer-toolbar" role="group" aria-label="输入操作"><div class="composer-toolbar-start">' + renderUploadButton() + renderWebSearchToggle() + renderDeepThinkingToggle() + '</div><button class="icon-button primary" type="button" data-action="send-message" aria-label="发送">' + icon('arrow-up', 20) + '</button></div></div></footer>';
+    return '<footer class="composer-region composer-shell ' + (waiting ? 'awaiting-input' : '') + '">' + renderAnalysisDirectionGuide() + renderComposerVerification() + '<div id="pending-attachments" class="pending-attachments" ' + (state.pendingFiles.length ? '' : 'hidden') + '>' + renderPendingFileItems() + '</div><div class="composer"><input id="file-input" type="file" multiple hidden accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.md,.json,.png,.jpg,.jpeg" /><div class="composer-input-row"><textarea id="composer-input" rows="1" maxlength="3000" aria-label="输入问题或补充信息；Enter 发送，Shift 加 Enter 换行" placeholder="输入问题，或继续补充信息">' + escapeHtml(state.composerDraft) + '</textarea></div><div class="composer-toolbar" role="group" aria-label="输入操作"><div class="composer-toolbar-start">' + renderUploadButton() + renderWebSearchToggle() + renderDeepThinkingToggle() + '</div><button class="icon-button primary" type="button" data-action="send-message" aria-label="发送">' + icon('arrow-up', 20) + '</button></div></div></footer>';
   }
 
   function resizeComposerTextarea(input) {
@@ -1194,8 +1488,9 @@
     state.view = 'chat';
     var isScenario = state.activeSessionId === scenario.id;
     var emptyChat = isEmptyChat();
-    document.title = DATA.productName;
-    var content = emptyChat ? renderChatWelcome() : renderTopbar() + '<div class="thread-scroll" id="thread-scroll">' + (isScenario ? renderScenarioThread() : renderSessionThread()) + '</div>' + renderComposer();
+    document.title = DATA.productName + ' · 用户端';
+    var scenarioReady = isScenario && !state.scenarioStarted;
+    var content = emptyChat ? renderChatWelcome() : scenarioReady ? renderTopbar() + renderChatWelcome().replace('class="chat-welcome"', 'class="chat-welcome c2-scenario-start"') : renderTopbar() + '<div class="thread-scroll" id="thread-scroll">' + (isScenario ? renderScenarioThread() : renderSessionThread()) + '</div>' + renderComposer();
     app.innerHTML = '<div class="chat-shell">' + renderSidebar() + '<main class="main-pane' + (emptyChat ? ' is-empty-chat' : '') + '">' + content + '</main></div>';
     hydrateIcons();
     syncRoute();
@@ -1239,7 +1534,7 @@
     var nodes = [];
     var node = walker.nextNode();
     while (node) {
-      nodes.push({ node: node, text: node.nodeValue, characters: [] });
+      nodes.push({ node: node, text: node.nodeValue });
       node = walker.nextNode();
     }
     return nodes;
@@ -1247,78 +1542,95 @@
 
   function segmentText(text) {
     if (global.Intl && global.Intl.Segmenter) {
-      return Array.from(new global.Intl.Segmenter('zh-CN', { granularity: 'grapheme' }).segment(text), function segmentValue(item) {
+      return Array.from(new global.Intl.Segmenter('zh-CN', { granularity: 'grapheme' }).segment(text), function character(item) {
         return item.segment;
       });
     }
     return Array.from(text);
   }
 
+  function prepareStreamLayout(chunk, textNodes) {
+    return Array.from(chunk.querySelectorAll('p, li, tr, h1, h2, h3, h4, h5, h6, pre, blockquote, table, ul, ol, button, a')).map(function prepare(element) {
+      var first = textNodes.find(function contained(item) { return element.contains(item.node); });
+      var block = { element: element, start: first ? first.start : 0, hidden: element.hidden };
+      element.hidden = true;
+      return block;
+    });
+  }
+
   function typeMarkdownChunk(chunk, runId, options) {
+    if (runId !== state.runId) return Promise.resolve(false);
     var settings = options || {};
+    var scroller = document.getElementById('thread-scroll');
+    var followOutput = settings.followOutput === undefined ? isNearBottom(scroller) : settings.followOutput;
+    if (prefersReducedMotion()) {
+      if (followOutput) scrollToLatest(true);
+      return Promise.resolve(true);
+    }
     var textNodes = collectTextNodes(chunk);
     var total = 0;
-    textNodes.forEach(function prepareNode(item) {
+    textNodes.forEach(function prepare(item) {
       item.characters = segmentText(item.text);
+      item.start = total;
       total += item.characters.length;
       item.node.nodeValue = '';
     });
-    if (!total || prefersReducedMotion()) {
-      textNodes.forEach(function restoreNode(item) { item.node.nodeValue = item.text; });
-      return Promise.resolve(runId === state.runId);
-    }
-    var scroller = document.getElementById('thread-scroll');
-    var followOutput = isNearBottom(scroller);
-    var duration = Math.min(settings.maxDuration || 1800, Math.max(320, total * (settings.msPerCharacter || 10)));
+    if (!total) return Promise.resolve(true);
+    var blocks = prepareStreamLayout(chunk, textNodes);
+    var duration = Math.min(settings.maxDuration || 1400, Math.max(180, total * (settings.msPerCharacter || 3)));
     chunk.classList.add('is-streaming');
     return new Promise(function streamPromise(resolve) {
-      var startTime = 0;
-      state.streamResolve = resolve;
-      function paint(visibleCount) {
-        var remaining = visibleCount;
-        textNodes.forEach(function paintNode(item) {
-          var count = Math.max(0, Math.min(item.characters.length, remaining));
-          item.node.nodeValue = item.characters.slice(0, count).join('');
-          remaining -= count;
-        });
+      var startTime = null;
+      var finished = false;
+      var task = { frame: null, cancel: function cancel() { finish(false); } };
+      state.streamTasks.add(task);
+
+      function finish(completed) {
+        if (finished) return;
+        finished = true;
+        if (task.frame !== null) global.cancelAnimationFrame(task.frame);
+        task.frame = null;
+        state.streamTasks.delete(task);
+        chunk.classList.remove('is-streaming');
+        resolve(completed);
       }
+
+      function paint(count) {
+        textNodes.forEach(function paintText(item) {
+          var visible = Math.max(0, Math.min(item.characters.length, count - item.start));
+          item.node.nodeValue = item.characters.slice(0, visible).join('');
+        });
+        blocks.forEach(function reveal(block) { block.element.hidden = block.hidden || count <= block.start; });
+      }
+
       function frame(timestamp) {
-        if (runId !== state.runId) {
-          chunk.classList.remove('is-streaming');
-          state.streamFrame = null;
-          state.streamResolve = null;
-          resolve(false);
-          return;
-        }
-        if (!startTime) startTime = timestamp;
+        if (finished) return;
+        task.frame = null;
+        if (runId !== state.runId || !chunk.isConnected) { finish(false); return; }
+        var shouldFollow = startTime === null ? followOutput : isNearBottom(scroller);
+        if (startTime === null) startTime = timestamp;
         var progress = Math.min(1, (timestamp - startTime) / duration);
         paint(Math.max(1, Math.floor(total * progress)));
-        if (followOutput) scrollToLatest(true);
-        if (progress < 1) {
-          state.streamFrame = global.requestAnimationFrame(frame);
-          return;
-        }
-        paint(total);
-        chunk.classList.remove('is-streaming');
-        state.streamFrame = null;
-        state.streamResolve = null;
-        resolve(true);
+        if (shouldFollow) scrollToLatest(true);
+        if (progress < 1) task.frame = global.requestAnimationFrame(frame);
+        else finish(true);
       }
-      state.streamFrame = global.requestAnimationFrame(frame);
+      task.frame = global.requestAnimationFrame(frame);
     });
   }
 
   function appendMarkdownChunk(target, markdown, runId, options) {
     if (!target || runId !== state.runId) return Promise.resolve(false);
+    var settings = Object.assign({}, options, { followOutput: isNearBottom(document.getElementById('thread-scroll')) });
     var chunk = document.createElement('div');
     chunk.className = 'markdown-chunk';
     chunk.innerHTML = renderMarkdown(markdown);
     target.appendChild(chunk);
-    return typeMarkdownChunk(chunk, runId, options);
+    return typeMarkdownChunk(chunk, runId, settings);
   }
 
   function pauseReplay(milliseconds, runId) {
-    var duration = prefersReducedMotion() ? Math.min(milliseconds, 80) : milliseconds;
+    var duration = Math.min(milliseconds, prefersReducedMotion() ? 30 : 90);
     return new Promise(function pausePromise(resolve) {
       if (runId !== state.runId) {
         resolve(false);
@@ -1341,13 +1653,7 @@
       state.replayResolve = null;
       replayResolve(false);
     }
-    if (state.streamFrame) global.cancelAnimationFrame(state.streamFrame);
-    state.streamFrame = null;
-    if (state.streamResolve) {
-      var streamResolve = state.streamResolve;
-      state.streamResolve = null;
-      streamResolve(false);
-    }
+    Array.from(state.streamTasks).forEach(function cancelStream(task) { task.cancel(); });
     clearThoughtAttention();
   }
 
@@ -1396,11 +1702,12 @@
     var requestedVersion = nextVersion === 'latest' ? 'latest' : String(Number(nextVersion));
     if (requestedVersion !== 'latest' && !state.versionHistory.some(function hasVersion(version) { return String(version.number) === requestedVersion; })) return;
     state.analysisVersion = requestedVersion;
+    state.processExpanded = {};
     state.versionMenuOpen = false;
     state.thoughtEditorOpen = false;
     state.thoughtEditorTarget = null;
     state.thoughtEditorOrigin = null;
-    if (state.dialog && ['report-preview', 'source-preview', 'search-results'].includes(state.dialog.kind)) {
+    if (state.dialog && ['report-preview', 'source-preview', 'search-results', 'evidence-results', 'verification-results', 'calculation-results'].includes(state.dialog.kind)) {
       state.dialog = null;
       renderDialog();
     }
@@ -1428,7 +1735,7 @@
 
   function focusInitialThoughtEditor(origin) {
     state.versionMenuOpen = false;
-    if (viewingHistoricalVersion()) return;
+    if (!thoughtEditingAvailable()) return;
     setThoughtEditorOpen(true, scenario.interaction.target, origin);
   }
 
@@ -1481,6 +1788,8 @@
 
   function locateInitialThought(key) {
     global.requestAnimationFrame(function locateRenderedInitialThought() {
+      var thinking = document.querySelector('.c2-thinking-disclosure');
+      if (thinking) thinking.open = true;
       var segment = document.querySelector('[data-thought-segment="' + key + '"]');
       if (!segment) return;
       clearThoughtAttention();
@@ -1561,7 +1870,12 @@
     state.thoughtEditorOrigin = null;
     state.stage = 0;
     state.replaying = true;
-    if (state.dialog && ['report-preview', 'source-preview', 'search-results'].includes(state.dialog.kind)) {
+    state.waitingFor = null;
+    state.verification = createVerificationState(false);
+    state.calculation = createCalculationState();
+    state.retrieval = createRetrievalState();
+    state.processExpanded = {};
+    if (state.dialog && ['report-preview', 'source-preview', 'search-results', 'evidence-results', 'verification-results', 'calculation-results'].includes(state.dialog.kind)) {
       state.dialog = null;
       renderDialog();
     }
@@ -1574,6 +1888,8 @@
     var settings = options || {};
     var shell = document.querySelector('.composer-shell');
     var input = document.getElementById('composer-input');
+    var verificationPrompt = document.querySelector('[data-composer-verification]');
+    if (verificationPrompt) verificationPrompt.outerHTML = renderComposerVerification();
     if (shell) shell.classList.toggle('awaiting-input', Boolean(state.waitingFor));
     if (input) {
       input.value = state.composerDraft;
@@ -1662,7 +1978,7 @@
     segment.hidden = false;
     global.requestAnimationFrame(function animateThoughtSegment() { segment.classList.add('is-visible'); });
     segment.setAttribute('aria-busy', 'true');
-    var completed = await appendMarkdownChunk(segment, content, runId, { maxDuration: 2400 });
+    var completed = await appendMarkdownChunk(segment, content, runId);
     segment.setAttribute('aria-busy', 'false');
     return completed;
   }
@@ -1674,10 +1990,11 @@
     segment.hidden = false;
     segment.classList.add('is-visible', 'is-revised');
     segment.innerHTML = renderThoughtSegmentContent('primary', scenario.analysisRun.thoughtSegments[0], 0);
-    segment.setAttribute('aria-busy', 'false');
+    segment.setAttribute('aria-busy', 'true');
     hydrateIcons(segment);
-    scrollToLatest(false);
-    return pauseReplay(420, runId);
+    var completed = await typeMarkdownChunk(segment.querySelector('.thought-inline-diff') || segment, runId);
+    segment.setAttribute('aria-busy', 'false');
+    return completed;
   }
 
   function resetExecutionGroup(group) {
@@ -1697,7 +2014,7 @@
       row.hidden = true;
       row.classList.remove('running', 'done', 'is-revealed');
       row.classList.add('pending');
-      if (row.matches('[data-action="open-search-results"]')) row.disabled = true;
+      if (row.matches('[data-action="open-search-results"], [data-action="open-evidence"]')) row.disabled = true;
       var live = row.querySelector('[data-execution-live]');
       var stateCopy = row.querySelector('[data-execution-state-copy]');
       if (live) {
@@ -1712,32 +2029,14 @@
   function resetExecutionPanels() {
     resetExecutionGroup('primary');
     resetExecutionGroup('continuation');
-    updatePlanProgress(1, 'pending');
-  }
-
-  function updatePlanProgress(activeStep, mode) {
-    var panel = processPanel('primary');
-    if (!panel) return;
-    var planItems = activePlan();
-    var planMode = mode || 'running';
-    var doneCount = 0;
-    panel.querySelectorAll('[data-plan-step]').forEach(function updatePlanItem(item) {
-      var step = Number(item.dataset.planStep);
-      var nextState = 'pending';
-      if (planMode === 'complete') nextState = 'done';
-      else if (planMode === 'waiting') nextState = step < activeStep ? 'done' : step === activeStep ? 'waiting' : 'pending';
-      else if (planMode === 'pending') nextState = 'pending';
-      else nextState = step < activeStep ? 'done' : step === activeStep ? 'active' : 'pending';
-      item.classList.remove('pending', 'active', 'waiting', 'done');
-      item.classList.add(nextState);
-      if (nextState === 'done') doneCount += 1;
-    });
-    var summary = panel.querySelector('[data-plan-summary]');
-    if (planMode === 'complete') {
-      if (summary) summary.textContent = planItems.length + ' / ' + planItems.length + ' 已完成';
-      return;
-    }
-    if (summary) summary.textContent = planMode === 'pending' ? '等待开始' : doneCount + ' / ' + planItems.length + ' 已完成';
+    state.verification = createVerificationState(false);
+    state.calculation = createCalculationState();
+    state.retrieval = createRetrievalState();
+    state.processExpanded = {};
+    refreshVerification();
+    refreshCalculation();
+    refreshRetrieval('knowledge');
+    refreshRetrieval('web');
   }
 
   function setExecutionRowState(group, item, nextState) {
@@ -1751,7 +2050,7 @@
     var stateCopy = row.querySelector('[data-execution-state-copy]');
     if (live) live.hidden = nextState !== 'running';
     if (stateCopy) stateCopy.textContent = nextState === 'done' ? '已完成' : nextState === 'running' ? '执行中' : '待执行';
-    if (row.matches('[data-action="open-search-results"]')) row.disabled = nextState !== 'done';
+    if (row.matches('[data-action="open-search-results"], [data-action="open-evidence"]')) row.disabled = nextState !== 'done';
   }
 
   function updateExecutionDetail(group, item, text) {
@@ -1768,6 +2067,8 @@
   async function runExecutionItem(group, item, runId) {
     if (runId !== state.runId) return false;
     showProcessPanel(group);
+    if (item.id === 'calculation') return runCalculation(runId);
+    if (item.id === 'knowledge' || item.id === 'web') return runRetrieval(item, runId);
     setExecutionRowState(group, item, 'running');
     var progress = item.progress || [];
     for (var index = 0; index < progress.length; index += 1) {
@@ -1780,6 +2081,27 @@
     return pauseReplay(180, runId);
   }
 
+  async function runRetrieval(item, runId) {
+    if (runId !== state.runId || !['knowledge', 'web'].includes(item.id)) return false;
+    var progress = state.retrieval[item.id];
+    progress.status = 'running';
+    progress.completed = 0;
+    state.processExpanded['retrieval-' + item.id] = true;
+    var items = retrievalItems(item.id);
+    refreshRetrieval(item.id);
+    scrollToLatest(false);
+    for (var index = 0; index < items.length; index += 1) {
+      if (!await pauseReplay(550, runId)) return false;
+      progress.completed = index + 1;
+      refreshRetrieval(item.id);
+      scrollToLatest(false);
+    }
+    progress.status = 'done';
+    state.processExpanded['retrieval-' + item.id] = false;
+    refreshRetrieval(item.id);
+    return true;
+  }
+
   async function runInitialReplay(runId) {
     resetExecutionPanels();
     updateAssistantLabel('primary', '深度分析中');
@@ -1790,18 +2112,16 @@
     if (!await revealThoughtSegment('primary', 0, runId)) return;
     state.stage = 2;
     showPlanPanel();
-    updatePlanProgress(1, 'running');
     updateStreamStatus('primary', '', false);
     if (!await pauseReplay(220, runId)) return;
     if (!await revealThoughtSegment('primary', 1, runId)) return;
     for (var index = 0; index < primaryCapabilities.length; index += 1) {
       var capability = primaryCapabilities[index];
       state.stage = capability.stage;
-      updatePlanProgress(capability.planStep, 'running');
       if (!await runExecutionItem('primary', capability, runId)) return;
+      if (!await runVerificationGroup(capability.id, runId)) return;
       if (!await revealThoughtSegment('primary', index + 2, runId)) return;
     }
-    updatePlanProgress(scenario.plan.length, 'complete');
     state.stage = scenario.interaction.stage;
     state.thoughtEditorOpen = false;
     state.thoughtEditorTarget = null;
@@ -1826,18 +2146,16 @@
     if (!await revealRevisedInitialThought(runId)) return;
     state.stage = 2;
     showPlanPanel();
-    updatePlanProgress(1, 'running');
     updateStreamStatus('primary', '', false);
     if (!await pauseReplay(220, runId)) return;
     if (!await revealThoughtSegment('primary', 1, runId)) return;
     for (var index = 0; index < items.length; index += 1) {
       var item = items[index];
       state.stage = item.stage;
-      updatePlanProgress(item.planStep, 'running');
       if (!await runExecutionItem('primary', item, runId)) return;
+      if (!await runVerificationGroup(item.id, runId)) return;
       if (!await revealThoughtSegment('primary', index + 2, runId)) return;
     }
-    updatePlanProgress(activePlan().length, 'complete');
     state.stage = scenario.interaction.stage;
     updateStreamStatus('primary', '', false);
     paintEditableThoughtSegments();
@@ -1849,23 +2167,25 @@
 
   async function runContinuationReplay(runId) {
     var resultTarget = document.getElementById('final-result-markdown');
-    if (!resultTarget) return;
+    if (!resultTarget || runId !== state.runId) return;
     resultTarget.innerHTML = '';
+    updateThinkingDisclosure();
+    paintAnalysisDirectionGuide();
     updateAssistantLabel('primary', state.thoughtRevision ? '根据修订生成正文中' : '正文生成中');
     revealAnswerBody('result');
     resultTarget.setAttribute('aria-busy', 'true');
-    if (!await appendMarkdownChunk(resultTarget, resultSummaryMarkdown(), runId, { maxDuration: 2800 })) return;
-    if (!await appendMarkdownChunk(resultTarget, resultPremisesMarkdown(), runId, { maxDuration: 2800 })) return;
-    if (!await appendMarkdownChunk(resultTarget, resultMetricsMarkdown(), runId, { maxDuration: 2400 })) return;
-    if (!await appendMarkdownChunk(resultTarget, resultPathsMarkdown(), runId, { maxDuration: 3600 })) return;
-    if (!await appendMarkdownChunk(resultTarget, resultActionsMarkdown(), runId, { maxDuration: 2600 })) return;
+    if (!await appendMarkdownChunk(resultTarget, resultSummaryMarkdown(), runId)) return;
+    if (!await appendMarkdownChunk(resultTarget, resultPremisesMarkdown(), runId)) return;
+    if (!await appendMarkdownChunk(resultTarget, resultMetricsMarkdown(), runId)) return;
+    if (!await appendMarkdownChunk(resultTarget, resultPathsMarkdown(), runId, { maxDuration: 1900 })) return;
+    if (!await appendMarkdownChunk(resultTarget, resultActionsMarkdown(), runId)) return;
     resultTarget.setAttribute('aria-busy', 'false');
     state.stage = scenario.result.stage;
     state.replaying = false;
     state.versionMenuOpen = false;
+    updateThinkingDisclosure(true);
     paintAnalysisDirectionGuide();
     paintEditableThoughtSegments();
-    updatePlanProgress(activePlan().length, 'complete');
     var sourceSlot = document.querySelector('[data-source-index-slot]');
     if (sourceSlot) {
       sourceSlot.innerHTML = renderSourceIndex();
@@ -1890,9 +2210,15 @@
     renderDialog();
     state.view = 'chat';
     state.activeSessionId = scenario.id;
+    state.scenarioStarted = true;
+    state.pendingFiles = [];
     state.stage = 0;
     state.replaying = true;
     state.waitingFor = null;
+    state.verification = createVerificationState(false);
+    state.calculation = createCalculationState();
+    state.retrieval = createRetrievalState();
+    state.processExpanded = {};
     state.composerDraft = '';
     state.webSearchEnabled = false;
     state.deepThinkingEnabled = false;
@@ -1908,7 +2234,7 @@
     state.versionHistory = [];
     state.currentOutcome = null;
     state.versionMenuOpen = false;
-    renderShell();
+    renderShell({ scrollToBottom: true });
     runInitialReplay(state.runId);
   }
 
@@ -1920,10 +2246,17 @@
     state.view = 'chat';
     state.activeSessionId = id;
     state.customMessages = id === homeSession.id ? [] : (state.sessionMessages[id] || (state.sessionMessages[id] = []));
-    state.pendingFiles = [];
-    state.stage = scenario.result.stage;
+    state.scenarioStarted = false;
+    state.scenarioQuestion = scenario.originalQuestion;
+    state.scenarioFiles = copyData(scenario.attachments);
+    state.pendingFiles = id === scenario.id ? copyData(scenario.attachments) : [];
+    state.stage = id === scenario.id ? 0 : scenario.result.stage;
     state.waitingFor = null;
-    state.composerDraft = '';
+    state.verification = createVerificationState(false);
+    state.calculation = createCalculationState();
+    state.retrieval = createRetrievalState();
+    state.processExpanded = {};
+    state.composerDraft = id === scenario.id ? scenario.originalQuestion : '';
     state.webSearchEnabled = false;
     state.deepThinkingEnabled = false;
     state.thoughtRevision = '';
@@ -1938,7 +2271,7 @@
     state.versionHistory = [];
     state.currentOutcome = null;
     state.versionMenuOpen = false;
-    renderShell({ focusComposer: Boolean(focusComposer) });
+    renderShell({ focusComposer: Boolean(focusComposer), scrollToBottom: id === scenario.id });
   }
 
   function newChat() {
@@ -1982,6 +2315,19 @@
   function sendMessage() {
     var input = document.getElementById('composer-input');
     var text = input ? input.value.trim() : '';
+    if (state.activeSessionId === scenario.id && !state.scenarioStarted) {
+      if (!text) { showToast('请输入要分析的问题'); return; }
+      state.scenarioQuestion = text;
+      state.scenarioFiles = copyData(state.pendingFiles);
+      startReplay();
+      return;
+    }
+    if (state.waitingFor === 'verification' && state.activeSessionId === scenario.id) {
+      showToast('请先做出选择');
+      var choice = document.querySelector('[data-composer-verification] [data-action="choose-verification"]');
+      if (choice) choice.focus();
+      return;
+    }
     if (!text && !state.pendingFiles.length) {
       showToast('请输入问题或上传文件');
       if (input) input.focus();
@@ -2029,7 +2375,7 @@
       if (state.view !== 'chat' || state.activeSessionId !== session.id) return;
       var message = appendMessageHtml('<article class="message assistant-message"><span class="avatar assistant">' + icon('sparkles', 17) + '</span><div class="assistant-content"><div class="assistant-label">数据智能分析</div><div class="markdown-body" data-custom-stream></div></div></article>');
       var target = message && message.querySelector('[data-custom-stream]');
-      if (target) appendMarkdownChunk(target, reply, state.runId, { maxDuration: 1600 });
+      if (target) appendMarkdownChunk(target, reply, state.runId);
     }, 500);
   }
 
@@ -2072,7 +2418,7 @@
   function renderSourceDetail(source) {
     var hasChunk = source.kind === 'rag' || source.kind === 'web';
     var chunk = hasChunk
-      ? '<section class="source-chunk" data-source-chunk aria-labelledby="source-chunk-title"><h4 id="source-chunk-title">召回片段</h4><blockquote>' + escapeHtml(source.excerpt) + '</blockquote></section>'
+      ? '<section class="source-chunk" data-source-chunk aria-labelledby="source-chunk-title"><h4 id="source-chunk-title">本次引用片段</h4>' + (source.evidenceChunks || [{text: source.excerpt, locator: source.locator}]).map(function chunk(item) { return '<div class="client2-source-chunk"><h5>' + escapeHtml(item.locator || item.label || '') + '</h5><blockquote>' + escapeHtml(item.text) + '</blockquote></div>'; }).join('') + '</section>'
       : '';
     return '<div class="source-detail">' + chunk + renderSourceFilePreview(source, hasChunk) + '</div>';
   }
@@ -2092,13 +2438,14 @@
     renderDialog();
   }
 
-  function renderSearchResults(capability) {
-    var results = capability.searchResults || [];
+  function renderSearchResults(capability, limit) {
+    var allResults = capability && capability.searchResults || [];
+    var results = typeof limit === 'number' ? allResults.slice(0, limit) : allResults;
     var resultRows = results.map(function renderSearchResult(result) {
       var url = safeReferenceUrl(result.url);
       var title = escapeHtml(result.title || result.url || '搜索结果');
       var rawSnippet = String(result.snippet || '暂无摘要').trim();
-      var snippet = rawSnippet.length > 26 ? rawSnippet.slice(0, 26).trim() + '…' : rawSnippet;
+      var snippet = rawSnippet;
       var copy = '<span class="search-result-title-line"><span class="search-result-icon" aria-hidden="true">' + icon('globe-2', 17) + '</span><strong>' + title + '</strong></span><span class="search-result-snippet">' + escapeHtml(snippet) + '</span>';
       return '<li data-search-result>' + (url ? '<a class="search-result-row" href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">' + copy + '</a>' : '<div class="search-result-row">' + copy + '</div>') + '</li>';
     }).join('');
@@ -2108,13 +2455,7 @@
   function openSearchResults(capabilityId) {
     var capability = activeCapabilityById(capabilityId);
     if (!capability || capability.id !== 'web') return;
-    state.dialog = {
-      kind: 'search-results',
-      title: '检索 ' + (capability.searchQuery || '外部市场信息'),
-      eyebrow: '检索结果',
-      body: renderSearchResults(capability)
-    };
-    renderDialog();
+    openProcessDetails('retrieval-web');
   }
 
   function requestLogout() {
@@ -2130,7 +2471,7 @@
   function renderDialog() {
     var reportPreview = Boolean(state.dialog && state.dialog.kind === 'report-preview');
     var sourcePreview = Boolean(state.dialog && state.dialog.kind === 'source-preview');
-    var searchResults = Boolean(state.dialog && state.dialog.kind === 'search-results');
+    var searchResults = Boolean(state.dialog && ['search-results', 'evidence-results', 'verification-results', 'calculation-results'].includes(state.dialog.kind));
     var conversationSearch = Boolean(state.dialog && state.dialog.kind === 'conversation-search');
     document.body.classList.toggle('has-report-preview', reportPreview);
     document.body.classList.toggle('has-source-preview', sourcePreview || searchResults);
@@ -2170,11 +2511,13 @@
       : closeAction;
     if (reportPreview || sourcePreview || searchResults) {
       var drawerClass = sourcePreview ? ' source-drawer' : searchResults ? ' search-results-drawer' : '';
-      var bodyLabel = sourcePreview ? '来源文件内容' : searchResults ? '检索结果列表' : '报告内容';
+      if (state.dialog.kind === 'evidence-results' || state.dialog.kind === 'verification-results' || state.dialog.kind === 'calculation-results') drawerClass += ' client2-evidence-drawer';
+      if (state.dialog.kind === 'calculation-results') drawerClass += ' client2-calculation-drawer';
+      var bodyLabel = sourcePreview ? '来源文件内容' : state.dialog.kind === 'verification-results' ? '证据核验记录' : state.dialog.kind === 'calculation-results' ? '数值计算记录' : searchResults ? '检索结果列表' : '报告内容';
       var titleMarkup = sourcePreview
         ? '<div class="drawer-file-heading"><h2 id="dialog-title">' + escapeHtml(state.dialog.title) + '</h2><span class="source-kind">' + icon(state.dialog.sourceIcon || 'file-text', 13) + escapeHtml(state.dialog.sourceKind || '来源') + '</span></div>'
         : searchResults
-        ? '<div class="drawer-search-heading"><span>' + escapeHtml(state.dialog.eyebrow || '检索结果') + '</span><h2 id="dialog-title">' + escapeHtml(state.dialog.title) + '</h2></div>'
+        ? '<div class="drawer-search-heading">' + (state.dialog.eyebrow ? '<span>' + escapeHtml(state.dialog.eyebrow) + '</span>' : '') + '<h2 id="dialog-title">' + escapeHtml(state.dialog.title) + '</h2></div>'
         : '<h2 id="dialog-title">' + escapeHtml(state.dialog.title) + '</h2>';
       dialogRoot.innerHTML = '<aside class="dialog report-drawer' + drawerClass + '" role="dialog" aria-modal="false" aria-labelledby="dialog-title"><header class="dialog-header">' + titleMarkup + headerActions + '</header><div class="dialog-body" tabindex="0" aria-label="' + bodyLabel + '">' + state.dialog.body + '</div></aside>';
     } else if (conversationSearch) {
@@ -2200,7 +2543,22 @@
   }
 
   function exportReport() {
-    showToast('报告下载已开始（演示）');
+    var button = dialogRoot.querySelector('[data-action="export-report"]');
+    if (button && button.disabled) return;
+    var title = '铜采购签约决策分析报告';
+    var filename = title + '_v' + activeAnalysisVersionNumber() + '.pdf';
+    var html = reportBody();
+    if (button) { button.disabled = true; button.textContent = '正在生成…'; }
+    Promise.resolve().then(function generate() {
+      return global.Client2ReportExport.download({ title: title, html: html, filename: filename });
+    }).then(function done() {
+      showToast('报告已下载，已附引用片段与原文链接');
+    }).catch(function failed(error) {
+      console.error('PDF export failed', error);
+      showToast('报告生成失败，请重试');
+    }).finally(function restore() {
+      if (button && button.isConnected) { button.disabled = false; button.innerHTML = icon('download', 15) + '下载报告'; hydrateIcons(button); }
+    });
   }
 
   function locateReportReference(link) {
@@ -2243,6 +2601,14 @@
     var control = event.target.closest('[data-action]');
     if (!control) return;
     var action = control.dataset.action;
+    if (action === 'choose-verification') { answerVerification(control.dataset.choice); return; }
+    if (action === 'inspect-process') {
+      var verificationRecord = event.target.closest('[data-verification-record]');
+      openProcessDetails(control.dataset.processId, verificationRecord && verificationRecord.dataset.verificationRecord);
+      return;
+    }
+    if (action === 'toggle-process') { toggleProcess(control); return; }
+    if (action === 'open-evidence') { openProcessDetails('retrieval-knowledge'); return; }
     if (action === 'session-menu') { openSessionMenu(control.dataset.sessionId, control); return; }
     if (action === 'pin-session') {
       var session = findSession(sessionMenuId);
@@ -2428,6 +2794,12 @@
   });
 
   document.addEventListener('keydown', function handleKeydown(event) {
+    var processContent = event.target.closest('.c2-process-content');
+    if (processContent && (event.key === 'Enter' || event.key === ' ') && !event.isComposing) {
+      event.preventDefault();
+      openProcessDetails(processContent.dataset.processId);
+      return;
+    }
     if (sessionMenuId) {
       if (event.key === 'Escape') { event.preventDefault(); closeSessionMenu(true); return; }
       if (event.key === 'Tab') { closeSessionMenu(true); return; }
@@ -2486,7 +2858,7 @@
       renderDialog();
       return;
     }
-    if (event.key === 'Tab' && state.dialog && !['report-preview', 'source-preview', 'search-results'].includes(state.dialog.kind)) {
+    if (event.key === 'Tab' && state.dialog && !['report-preview', 'source-preview', 'search-results', 'evidence-results', 'verification-results', 'calculation-results'].includes(state.dialog.kind)) {
       var dialog = dialogRoot.querySelector('[role="dialog"]');
       var focusable = dialog.querySelectorAll('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], [tabindex="0"]');
       var first = focusable[0];
@@ -2510,10 +2882,14 @@
   });
 
   function handleRoute() {
+    if (/^#\/client2(?:\/|$)/.test(global.location.hash || '')) {
+      var canonical = global.location.hash.replace(/^#\/client2(?=\/|$)/, '#');
+      global.history.replaceState(null, '', /^#\/?$/.test(canonical) ? sessionRoute(scenario.id) : canonical);
+    }
+    if (/^#\/?(?:knowledge|local-documents|enterprise-connections|external-information|models|retrieval-config|retrieval-test|api-access|consumption)(?:[/?]|$)/.test(global.location.hash || '')) return;
     closeSessionMenu();
     state.dialog = null;
     renderDialog();
-    if (/^#\/?(?:knowledge|local-documents|enterprise-connections|external-information|models|retrieval-config|retrieval-test|api-access|consumption)(?:[/?]|$)/.test(global.location.hash || '')) return;
     if (!global.location.hash || global.location.hash === '#' || global.location.hash === '#/' || global.location.hash === sessionRoute(homeSession.id)) {
       selectSession(homeSession.id);
       return;

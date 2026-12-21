@@ -3,8 +3,10 @@
 
   var root = document.documentElement;
   var appRoot = document.getElementById("app");
-  if (!window.location.hash || /^#\/?$/.test(window.location.hash)) {
-    window.history.replaceState(null, "", "#/client2/chat/copper-decision");
+  var initialHash = canonicalClientHash(window.location.hash);
+  if (!initialHash || /^#\/?$/.test(initialHash)) initialHash = "#/chat/copper-decision";
+  if (initialHash !== window.location.hash) {
+    window.history.replaceState(null, "", initialHash);
   }
   var mode = getMode(window.location.hash);
   var assetVersion = String(Date.now());
@@ -15,12 +17,8 @@
 
   var manifests = {
     client: {
-      styles: ["assets/css/client/app.css?v=20260916-search-dialog-5", "assets/css/client/responsive.css?v=20260916-search-dialog-5"],
-      scripts: ["src/client/fixture.js?v=20260916-search-dialog-5", "src/client/app.js?v=20260916-search-dialog-5"]
-    },
-    client2: {
-      styles: ["assets/css/client2/app.css", "assets/css/client2/responsive.css", "assets/css/client2/evidence.css", "assets/css/client2/calculation.css", "assets/css/client2/entry.css", "assets/css/client2/process.css"],
-      scripts: ["src/client2/fixture.js", "src/client2/evidence.js", "src/client2/calculation.js", "assets/vendor/client2/pdf-lib.min.js", "assets/vendor/client2/fontkit.umd.min.js", "src/client2/report-export.js", "src/client2/app.js"]
+      styles: ["assets/css/client/app.css", "assets/css/client/responsive.css", "assets/css/client/evidence.css", "assets/css/client/calculation.css", "assets/css/client/entry.css", "assets/css/client/process.css"],
+      scripts: ["src/client/fixture.js", "src/client/evidence.js", "src/client/calculation.js", "assets/vendor/client/pdf-lib.min.js", "assets/vendor/client/fontkit.umd.min.js", "src/client/report-export.js", "src/client/app.js"]
     },
     ops: {
       styles: [
@@ -59,14 +57,17 @@
     }
   };
 
+  function canonicalClientHash(hash) {
+    var canonical = String(hash || "").replace(/^#\/client2(?=\/|$)/, "#");
+    return canonical !== hash && /^#\/?$/.test(canonical) ? "#/chat/copper-decision" : canonical;
+  }
+
   function getMode(hash) {
-    if (/^#\/client2(?:\/|$)/.test(hash || "")) return "client2";
     return /^#\/?(?:knowledge|local-documents|enterprise-connections|external-information|models|retrieval-config|retrieval-test|api-access|consumption)(?:[/?]|$)/.test(hash || "") ? "ops" : "client";
   }
 
   function updateModeAttribute(nextMode) {
-    root.dataset.demoMode = nextMode === "client2" ? "client" : nextMode;
-    root.dataset.clientEntry = nextMode === "client2" ? "2" : "1";
+    root.dataset.demoMode = nextMode;
   }
 
   function loadStyle(path) {
@@ -107,6 +108,8 @@
   }
 
   function reloadForModeChange(event) {
+    var canonical = canonicalClientHash(window.location.hash);
+    if (canonical !== window.location.hash) window.history.replaceState(null, "", canonical);
     var nextMode = getMode(window.location.hash);
     if (nextMode !== mode) {
       if (event && event.stopImmediatePropagation) event.stopImmediatePropagation();

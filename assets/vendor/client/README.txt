@@ -1,4 +1,4 @@
-Client 2 report PDF dependencies
+Client report PDF dependencies
 
 pdf-lib 1.17.1 (MIT)
 https://www.npmjs.com/package/pdf-lib

@@ -83,7 +83,6 @@
             '<span class="sidebar-account__avatar" aria-hidden="true">' + dom.escape(avatarLabel) + '</span><span class="sidebar-account__name">' + dom.escape(user.displayName) + "</span></button>" +
           '<div class="sidebar-account-popover" role="menu" aria-label="账户操作">' +
             '<a class="sidebar-account-popover__action" role="menuitem" href="#/chat/copper-decision">' + dom.icon("message-square", 16) + '<span>用户端入口</span></a>' +
-            '<a class="sidebar-account-popover__action" role="menuitem" href="#/client2/chat/copper-decision">' + dom.icon("message-square", 16) + '<span>用户端入口 2</span></a>' +
             '<button type="button" class="sidebar-account-popover__action" role="menuitem" data-action="logout">' + dom.icon("log-out", 16) + "<span>退出登录</span></button></div>" +
         "</div></div>" +
       "</aside>" +

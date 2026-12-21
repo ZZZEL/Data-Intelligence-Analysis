@@ -1,24 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import vm from 'node:vm';
 
 const root = resolve(import.meta.dirname, '../..');
 const read = async (file) => (await readFile(resolve(root, file), 'utf8')).replace(/\r\n/g, '\n');
 const [fixture, evidenceSource, calculationSource, appSource, launcherSource] = await Promise.all([
-  read('src/client2/fixture.js'), read('src/client2/evidence.js'), read('src/client2/calculation.js'), read('src/client2/app.js'), read('src/launcher.js')
+  read('src/client/fixture.js'), read('src/client/evidence.js'), read('src/client/calculation.js'), read('src/client/app.js'), read('src/launcher.js')
 ]);
-
-// Entry 1 is the baseline the product owner asked to preserve byte-for-byte.
-for (const [file, hash] of Object.entries({
-  'src/client/app.js': '991339ac275f949ab7e7fbfd4a5d07e3390cb3b202c0c40b1eb357338dd5ba2b',
-  'src/client/fixture.js': 'e774bf690469fef6cd2cb31e759d9f0381b30529377b197aab25efe470a546ec',
-  'assets/css/client/app.css': '0f4f98fc61f426eee555aaddd1d0a3f327897a8336f8b9509a36669878c8064f',
-  'assets/css/client/responsive.css': 'eb9adfe60523928b1d0e683285d8989312af288f1273621067bfcf2485d83cc0'
-})) {
-  assert.equal(createHash('sha256').update(await readFile(resolve(root, file))).digest('hex'), hash, `${file} must preserve entry 1`);
-}
 
 function element() {
   return {
@@ -38,7 +27,7 @@ const document = {
   querySelector() { return null; }, querySelectorAll() { return []; }
 };
 const window = {
-  Intl, NodeFilter: { SHOW_TEXT: 4 }, location: { hash: '#/client2/chat/copper-decision' },
+  Intl, NodeFilter: { SHOW_TEXT: 4 }, location: { hash: '#/chat/copper-decision' },
   history: { replaceState(_state, _title, url) { window.location.hash = url; } },
   addEventListener() {}, setTimeout, clearTimeout,
   requestAnimationFrame(fn) { fn(16); return 1; }, cancelAnimationFrame() {},
@@ -58,7 +47,8 @@ const exposed = appSource.replace(/\n  handleRoute\(\);\n\}\)\(window, document\
     openProcessDetails, refreshVerification, toggleProcess, renderRetrievalItems, activeRetrieval, createRetrievalState, runRetrieval,
     renderSourceIndex, sourceKindMeta,
     createCalculationState, activeCalculation, calculationContext, renderCalculationRow,
-    runCalculation, runExecutionItem };
+    runCalculation, runExecutionItem, thoughtEditingAvailable, updateThinkingDisclosure,
+    scrollToLatest, pauseReplay, cancelPendingWork };
 })(window, document);`);
 assert.ok(exposed !== appSource, 'application must expose test hooks without changing production code');
 vm.runInContext(exposed, context);
@@ -150,9 +140,10 @@ function thinkingDisclosure(markup) {
 
 app.handleRoute();
 assert.equal(app.state.activeSessionId, 'copper-decision');
-assert.equal(window.location.hash, '#/client2/chat/copper-decision');
-assert.match(roots.get('app').innerHTML, /用户端 2/);
-assert.match(roots.get('app').innerHTML, /href="#\/chat\/copper-decision"/);
+assert.equal(window.location.hash, '#/chat/copper-decision');
+assert.doesNotMatch(roots.get('app').innerHTML, /用户端 2|查看原版|href="#\/client2/);
+assert.match(roots.get('app').innerHTML, /href="#\/chat\/new"/);
+assert.match(roots.get('app').innerHTML, /href="#\/agent-api"/);
 assert.equal(app.state.scenarioStarted, false);
 assert.equal(app.state.stage, 0);
 assert.equal(app.activeCalculation().status, 'pending');
@@ -169,15 +160,30 @@ assert.doesNotMatch(app.renderComposer(), /data-action="choose-verification"/);
 for (const attachment of window.CHAT_DEMO_DATA.scenario.attachments) {
   assert.ok(roots.get('app').innerHTML.includes(attachment.name), 'the draft must retain all scenario attachments');
 }
-window.location.hash = '#/client2/chat/new';
+window.location.hash = '#/chat/new';
 app.handleRoute();
 assert.equal(app.state.activeSessionId, 'new');
-window.location.hash = '#/client2';
+for (const [alias, canonical, sessionId] of [
+  ['#/client2', '#/chat/copper-decision', 'copper-decision'],
+  ['#/client2/', '#/chat/copper-decision', 'copper-decision'],
+  ['#/client2/chat/new', '#/chat/new', 'new'],
+  ['#/client2/chat/copper-decision', '#/chat/copper-decision', 'copper-decision']
+]) {
+  window.location.hash = alias;
+  app.handleRoute();
+  assert.equal(window.location.hash, canonical, 'legacy bookmarks normalize to the single client route');
+  assert.equal(app.state.activeSessionId, sessionId);
+}
+window.location.hash = '#/client2/agent-api';
+app.handleRoute();
+assert.equal(window.location.hash, '#/agent-api');
+assert.equal(app.state.view, 'agent-api');
+window.location.hash = '#/chat/copper-decision';
 app.handleRoute();
 assert.equal(app.state.activeSessionId, 'copper-decision');
 
-// When leaving entry 2 it must not overwrite the old client or operations route.
-for (const route of ['#/chat/copper-decision', '#/knowledge', '#/agent-api']) {
+// The client leaves operations routes to the unified launcher.
+for (const route of ['#/knowledge', '#/api-access']) {
   window.location.hash = route;
   const before = roots.get('app').innerHTML;
   app.handleRoute();
@@ -780,6 +786,68 @@ assert.doesNotMatch(finishedDisclosure.content, /data-answer-body="result"/);
 assert.match(finishedDisclosure.after, /data-answer-body="result"/, 'the final answer must stay visible outside the collapsed process');
 app.state.stage = preCompletedStage;
 
+// Initial-thought editing becomes available when the thought process finishes,
+// while the answer is still streaming. Opening or cancelling the editor leaves
+// the current output running, but never moves the reader away from the editor.
+const beforeEditingStage = app.state.stage;
+const beforeEditingReplay = app.state.replaying;
+const beforeEditingRunId = app.state.runId;
+app.state.replaying = true;
+app.state.stage = window.CHAT_DEMO_DATA.scenario.interaction.stage - 1;
+assert.equal(app.thoughtEditingAvailable(), false);
+assert.doesNotMatch(app.renderComposer() + app.renderAnalysisMessage(), /data-action="adjust-analysis-direction"/, 'editing is unavailable during the initial thought process');
+clickAction('adjust-analysis-direction', { editOrigin: 'composer' });
+assert.equal(app.state.thoughtEditorOpen, false, 'the click handler must also reject an early edit request');
+assert.equal(app.state.runId, beforeEditingRunId);
+assert.equal(app.state.replaying, true);
+
+app.state.stage = window.CHAT_DEMO_DATA.scenario.interaction.stage;
+assert.ok(app.state.stage < window.CHAT_DEMO_DATA.scenario.result.stage);
+assert.equal(app.thoughtEditingAvailable(), true);
+assert.match(app.renderComposer(), /data-action="adjust-analysis-direction"[^>]*>调整初始思考<\/button>/, 'the composer offers editing before the answer completes');
+assert.match(app.renderAnalysisMessage(), /aria-label="编辑初始思考"/);
+const editingPause = app.pauseReplay(500, app.state.runId);
+const editingTimer = app.state.replayTimer;
+clickAction('adjust-analysis-direction', { editOrigin: 'composer' });
+assert.equal(app.state.thoughtEditorOpen, true);
+assert.equal(app.state.thoughtEditorTarget, window.CHAT_DEMO_DATA.scenario.interaction.target);
+assert.equal(app.state.thoughtEditorOrigin, 'composer');
+assert.equal(app.state.runId, beforeEditingRunId, 'opening the editor must not invalidate the current output');
+assert.equal(app.state.replayTimer, editingTimer, 'opening the editor must not cancel pending output');
+assert.equal(app.state.replaying, true);
+const editingScroller = roots.get('thread-scroll');
+const beforeEditingScroll = editingScroller.scrollTop;
+editingScroller.scrollTop = 0;
+app.scrollToLatest(true);
+assert.equal(editingScroller.scrollTop, 0, 'even forced output scrolling must pause while the user edits');
+editingScroller.scrollTop = beforeEditingScroll;
+assert.equal(await editingPause, true, 'output remains able to continue while the editor is open');
+clickAction('cancel-thought-edit');
+assert.equal(app.state.thoughtEditorOpen, false);
+assert.equal(app.state.replaying, true, 'cancelling the editor must leave the current answer running');
+assert.equal(app.state.runId, beforeEditingRunId);
+clickAction('adjust-analysis-direction', { editOrigin: 'thought' });
+assert.equal(app.state.thoughtEditorOpen, true);
+assert.equal(app.state.thoughtEditorOrigin, 'thought');
+
+const beforeDisclosureQuery = document.querySelector;
+const editingDisclosure = { ...element(), open: true };
+document.querySelector = (selector) => selector === '.c2-thinking-disclosure' ? editingDisclosure : beforeDisclosureQuery(selector);
+try {
+  app.state.stage = window.CHAT_DEMO_DATA.scenario.result.stage;
+  app.state.replaying = false;
+  app.updateThinkingDisclosure(true);
+  assert.equal(editingDisclosure.open, true, 'answer completion must not collapse an open thought editor');
+  clickAction('cancel-thought-edit');
+  assert.equal(app.state.thoughtEditorOpen, false);
+  app.updateThinkingDisclosure(true);
+  assert.equal(editingDisclosure.open, false, 'completed thought details may collapse once editing has ended');
+} finally {
+  document.querySelector = beforeDisclosureQuery;
+  app.state.stage = beforeEditingStage;
+  app.state.replaying = beforeEditingReplay;
+}
+
 app.state.verification = app.createVerificationState(false);
 const cancelledRun = app.runVerificationGroup('knowledge', app.state.runId);
 app.state.runId += 1;
@@ -842,6 +910,12 @@ assert.match(app.renderCalculationRow(), /至少约 188 万元/, 'historical ver
 assert.equal(app.activeVerification().web.choice, 'warehouse');
 assertSelectedSource(app.verificationResultMarkdown(), warehouse);
 assert.equal(app.setVerificationChoice('procurement'), false, 'historical replies cannot be edited');
+assert.equal(app.thoughtEditingAvailable(), false);
+assert.doesNotMatch(app.renderComposer() + app.renderAnalysisMessage(), /data-action="adjust-analysis-direction"/, 'historical responses must not offer an initial-thought editor');
+const historicalRunId = app.state.runId;
+clickAction('adjust-analysis-direction', { editOrigin: 'composer' });
+assert.equal(app.state.thoughtEditorOpen, false, 'historical thought content remains read-only even if an old edit action is clicked');
+assert.equal(app.state.runId, historicalRunId);
 const historicalMarkup = evidence.renderVerificationItems('web', app.evidenceContext(), app.activeVerification().web);
 assert.doesNotMatch(historicalMarkup, /data-action="(?:change-verification-choice|choose-verification|submit-verification-reply)"/);
 assert.doesNotMatch(historicalMarkup, /aria-current="step"|\bis-current\b|c2-verification-current-label/, 'completed historical records must not show a current step from the latest run');
@@ -854,6 +928,46 @@ assert.doesNotMatch(app.renderComposer(), /data-action="choose-verification"/);
 assert.match(app.activeSources().find((s) => s.id === 'spot-quotes').sourceVersion, /v1/);
 assert.doesNotMatch(app.reportBody(), /不同品牌与仓库的可交付条件存在明显差异/);
 assert.equal(JSON.stringify(version1.result), JSON.stringify(window.CHAT_DEMO_DATA.scenario.result));
+
+// Applying an edited thought supersedes the old output only after submission,
+// preserving that response as history before starting the revised analysis.
+app.setAnalysisVersion('latest');
+assert.equal(app.setVerificationChoice('procurement'), true);
+app.state.stage = window.CHAT_DEMO_DATA.scenario.interaction.stage;
+app.state.replaying = true;
+const beforeRevisionRunId = app.state.runId;
+const beforeRevisionVersion = app.state.versionNumber;
+const beforeRevisionHistory = app.state.versionHistory.length;
+let cancelledStreamTasks = 0;
+const oldStreamTask = {
+  cancel() {
+    cancelledStreamTasks += 1;
+    app.state.streamTasks.delete(oldStreamTask);
+  }
+};
+app.state.streamTasks.add(oldStreamTask);
+const oldOutputPause = app.pauseReplay(500, beforeRevisionRunId);
+clickAction('adjust-analysis-direction', { editOrigin: 'composer' });
+assert.equal(app.state.thoughtEditorOpen, true);
+assert.equal(cancelledStreamTasks, 0, 'merely opening the editor leaves current stream tasks running');
+assert.ok(app.state.streamTasks.has(oldStreamTask));
+document.getElementById('thought-inline-input').value = '优先核验锁货来源，再评估签约条件。';
+clickAction('apply-thought-edit');
+assert.equal(cancelledStreamTasks, 1, 'submitting the edit cancels the superseded stream');
+assert.equal(app.state.streamTasks.size, 0);
+assert.equal(await oldOutputPause, false, 'a pending old output transition must not continue after submission');
+assert.equal(app.state.runId, beforeRevisionRunId + 1);
+assert.equal(app.state.thoughtEditorOpen, false);
+assert.equal(app.state.thoughtRevision, '优先核验锁货来源，再评估签约条件。');
+assert.equal(app.state.versionNumber, beforeRevisionVersion + 1);
+assert.equal(app.state.versionHistory.length, beforeRevisionHistory + 1);
+assert.equal(app.state.versionHistory.at(-1).verification.web.choice, 'procurement', 'the superseded response keeps its selected evidence');
+assert.equal(app.state.replaying, true, 'the edited thought starts a new analysis');
+assert.equal(app.state.stage, 0);
+assert.equal(app.activeVerification().web.status, 'pending');
+app.cancelPendingWork();
+await Promise.resolve();
+app.state.replaying = false;
 
 // Exercise the unified HTML bootstrap and launcher without a browser DOM.
 const entry = await read('index.html');
@@ -882,27 +996,40 @@ async function launch(hash) {
 }
 for (const blank of ['', '#', '#/']) {
   const result = await launch(blank);
-  assert.equal(result.window.location.hash, '#/client2/chat/copper-decision');
-  assert.equal(result.window.DataIntelligenceDemo.mode, 'client2');
-  assert.ok(result.appended.some((path) => path.startsWith('src/client2/app.js')));
-  assert.ok(result.appended.some((path) => path.startsWith('src/client2/calculation.js')));
-  assert.ok(result.appended.some((path) => path.startsWith('assets/css/client2/calculation.css')));
-  assert.ok(result.appended.some((path) => path.startsWith('assets/css/client2/process.css')));
-  assert.ok(result.appended.findIndex((path) => path.startsWith('src/client2/calculation.js')) < result.appended.findIndex((path) => path.startsWith('src/client2/app.js')));
-  assert.ok(!result.appended.some((path) => path.startsWith('src/client/app.js')));
+  assert.equal(result.window.location.hash, '#/chat/copper-decision');
+  assert.equal(result.window.DataIntelligenceDemo.mode, 'client');
+  assert.equal(result.document.documentElement.dataset.demoMode, 'client');
+  assert.deepEqual(Object.keys(result.window.DataIntelligenceDemo.manifests).sort(), ['client', 'ops'], 'one client manifest owns all user-interface assets');
+  const assets = result.appended.map((path) => path.split('?')[0]);
+  for (const file of ['src/client/evidence.js', 'src/client/calculation.js', 'src/client/report-export.js', 'src/client/app.js', 'assets/css/client/evidence.css', 'assets/css/client/calculation.css', 'assets/css/client/process.css']) {
+    assert.ok(assets.includes(file), 'the canonical client must load ' + file);
+  }
+  for (const dependency of ['src/client/evidence.js', 'src/client/calculation.js', 'src/client/report-export.js']) {
+    assert.ok(assets.indexOf(dependency) < assets.indexOf('src/client/app.js'));
+  }
+  assert.ok(!assets.some((path) => /\/client2\//.test(path)), 'the canonical client must not depend on the retired asset directory');
   for (const asset of result.appended) await readFile(resolve(root, asset.split('?')[0]));
 }
-for (const [route, mode] of [['#/chat/copper-decision', 'client'], ['#/agent-api', 'client'], ['#/knowledge', 'ops'], ['#/client2/chat/new', 'client2']]) {
+for (const [route, canonical, mode] of [
+  ['#/chat/copper-decision', '#/chat/copper-decision', 'client'],
+  ['#/agent-api', '#/agent-api', 'client'],
+  ['#/knowledge', '#/knowledge', 'ops'],
+  ['#/client2', '#/chat/copper-decision', 'client'],
+  ['#/client2/', '#/chat/copper-decision', 'client'],
+  ['#/client2/chat/new', '#/chat/new', 'client'],
+  ['#/client2/chat/copper-decision', '#/chat/copper-decision', 'client'],
+  ['#/client2/agent-api', '#/agent-api', 'client']
+]) {
   const result = await launch(route);
-  assert.equal(result.window.location.hash, route);
+  assert.equal(result.window.location.hash, canonical);
   assert.equal(result.window.DataIntelligenceDemo.mode, mode);
 }
 
-// Stop the previous entry's handler before reload, or it can rewrite the new hash.
-for (const [from, to] of [
-  ['#/chat/copper-decision', '#/client2/chat/copper-decision'],
-  ['#/client2/chat/copper-decision', '#/chat/copper-decision'],
-  ['#/knowledge', '#/client2/chat/copper-decision']
+// Stop the previous mode's handler before reload, or it can rewrite the new hash.
+for (const [from, to, canonical] of [
+  ['#/chat/copper-decision', '#/knowledge', '#/knowledge'],
+  ['#/knowledge', '#/chat/copper-decision', '#/chat/copper-decision'],
+  ['#/knowledge', '#/client2/chat/copper-decision', '#/chat/copper-decision']
 ]) {
   const result = await launch(from);
   result.window.location.hash = to;
@@ -910,11 +1037,19 @@ for (const [from, to] of [
   result.events.get('hashchange')({ stopImmediatePropagation() { stopped = true; } });
   assert.equal(stopped, true, 'mode switch must prevent the old app from rewriting its target');
   assert.equal(result.reloads, 1);
-  assert.equal(result.window.location.hash, to);
+  assert.equal(result.window.location.hash, canonical);
 }
-const sameMode = await launch('#/client2/chat/copper-decision');
-sameMode.window.location.hash = '#/client2/chat/new';
-sameMode.events.get('hashchange')({ stopImmediatePropagation() { throw new Error('same-entry routing must not be stopped'); } });
-assert.equal(sameMode.reloads, 0);
+const sameMode = await launch('#/chat/copper-decision');
+for (const [to, canonical] of [
+  ['#/chat/new', '#/chat/new'],
+  ['#/client2/chat/copper-decision', '#/chat/copper-decision'],
+  ['#/client2/agent-api', '#/agent-api'],
+  ['#/client2', '#/chat/copper-decision']
+]) {
+  sameMode.window.location.hash = to;
+  sameMode.events.get('hashchange')({ stopImmediatePropagation() { throw new Error('same-client routing must not be stopped'); } });
+  assert.equal(sameMode.reloads, 0);
+  assert.equal(sameMode.window.location.hash, canonical, 'legacy hash changes normalize without reloading the same client');
+}
 
-console.log('client2 evidence flow: passed (unified entry, ranking, progressive checks, reply pause, cancellation, report references, immutable response versions)');
+console.log('client evidence flow: passed (canonical routes and aliases, ranking, progressive checks, reply pause, cancellation, report references, immutable response versions)');

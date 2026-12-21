@@ -35,7 +35,7 @@ body.has-report-preview #app {
 }
 
 body.has-source-preview #app {
-  width: calc(100% - clamp(400px, 34vw, 520px));
+  width: calc(100% - clamp(440px, 40vw, 620px));
 }
 
 body.has-report-preview .chat-shell,

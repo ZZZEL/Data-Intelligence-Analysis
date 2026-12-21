@@ -4,7 +4,7 @@
   // A separate, browser-only PDF adapter. The HTML is the same frozen report
   // used by the preview; no network service receives report contents.
   var scriptUrl = typeof document !== 'undefined' && document.currentScript ? document.currentScript.src : '';
-  var fontUrl = scriptUrl ? new URL('../../assets/vendor/client2/NotoSansSC-Regular.ttf?v=20261218-cmap', scriptUrl).href : 'assets/vendor/client2/NotoSansSC-Regular.ttf?v=20261218-cmap';
+  var fontUrl = scriptUrl ? new URL('../../assets/vendor/client/NotoSansSC-Regular.ttf?v=20261218-cmap', scriptUrl).href : 'assets/vendor/client/NotoSansSC-Regular.ttf?v=20261218-cmap';
   var fontPromise;
   var PAGE = { width: 595.28, height: 841.89, margin: 46, bottom: 51, top: 58 };
 
@@ -112,7 +112,7 @@
       }).join('');
     }
     var title = clean(options.title || '铜采购签约决策分析报告').replace(/\.pdf$/i, '');
-    pdf.setTitle(title); pdf.setAuthor('数据智能分析'); pdf.setCreator('数据智能分析 · 用户端 2');
+    pdf.setTitle(title); pdf.setAuthor('数据智能分析'); pdf.setCreator('数据智能分析 · 用户端');
     pdf.setSubject('分析结果与引用证据'); pdf.setLanguage('zh-CN');
     var pages = [], page, y, links = [], anchors = {}, pendingAnchors = [];
     var ink = lib.rgb(0.13, 0.18, 0.26), muted = lib.rgb(0.40, 0.46, 0.54), blue = lib.rgb(0.13, 0.36, 0.78), lineColor = lib.rgb(0.86, 0.89, 0.93);
